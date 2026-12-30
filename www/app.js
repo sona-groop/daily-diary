@@ -106,17 +106,18 @@
     show("Your recovery code", [
       el("p", {}, "This code opens your diary if you ever forget your password. Keep it in a safe place, away from other people. Without the password or this code, nobody can open the diary."),
       el("p", { className: "code" }, code),
-      el("div", { className: "row" }, button("Copy the code", () => copy(code)), button("I have kept it", openDiary))
+      el("div", { className: "row" }, button("Copy the code", () => copy(code, true)), button("I have kept it", openDiary))
     ]);
     say("Your recovery code is ready.");
   }
-  function copy(text) {
+  function copy(text, tell) {
     const area = el("textarea", { value: text });
     const was = document.activeElement;
     document.body.append(area); area.select();
     const ok = document.execCommand("copy");
     area.remove(); was.focus();
-    say(ok ? "Code copied." : "The code could not be copied. Please write it down.");
+    if (tell) say(ok ? "Code copied." : "The code could not be copied. Please write it down.");
+    return ok;
   }
   function lockedPage(message) {
     $("tabs").hidden = true; backTo = null;
@@ -193,7 +194,7 @@
 
   // ---- The tabs ----
   const TABS = [["Diary", dayPage], ["Notes", () => listPage(NOTES)], ["Contacts", () => listPage(CONTACTS)], ["Birthdays", () => listPage(BIRTHDAYS)],
-    ["Settings", settingsPage], ["Library", () => libraryPage()], ["Reading Log", () => listPage(BOOKS)]];
+    ["Settings", settingsPage], ["Library", () => libraryPage()], ["Reading Log", () => listPage(BOOKS)], ["Shared Notes", sharedPage]];
   let tab = 0;
   function openTab(n) {
     tab = n;
@@ -407,10 +408,164 @@
       } }, "Keep it", () => formPage(kind, old));
     };
     const first = f.parts[0].querySelector("input");
-    show(rec ? kind.title(rec) : "New " + kind.one, [...f.parts, el("div", { className: "row" }, button("Save " + kind.one, save), button("Delete " + kind.one, remove), button("Go back", back))], phone ? null : first);
+    show(rec ? kind.title(rec) : "New " + kind.one, [...f.parts, el("div", { className: "row" }, button("Save " + kind.one, save), button("Delete " + kind.one, remove),
+      kind === NOTES ? button("Share this note", () => {
+        const now = f.read();
+        if (!now || !now.text.trim()) return say(kind.need);
+        choosePerson("Share this note", "Share it", person => sendNew(person, now.name, now.text), () => formPage(kind, current));
+      }) : null, button("Go back", back))], phone ? null : first);
     leave = keep; saveNow = save; backTo = back;
   }
   let saveNow = null;
+
+  // ---- Shared notes: they travel by email, locked (shared.js) ----
+  let shared = null;
+  const sharedNotes = () => { if (!shared || shared.d !== diary.data.shared) shared = new SharedNotes.Shared(diary.data); return shared; };
+  const toShared = () => openTab(7);
+  // A page with a form. "done" gives false when something is still missing.
+  function formOf(title, parts, yes, done, back) {
+    const form = el("form", {}, ...parts, el("div", { className: "row" }, el("button", { type: "submit" }, yes), button("Go back", back)));
+    form.onsubmit = async e => { e.preventDefault(); if (!busy) { busy = true; try { await done(); } catch (x) { if (diary.data) say(x.message); } finally { busy = false; } } };
+    show(title, [form], phone ? null : form.querySelector("input, select, textarea"));
+    backTo = back;
+  }
+  function withName(then) {
+    if (sharedNotes().me) return then();
+    const name = text("", { maxLength: 80 });
+    formOf("Your name", [field("Your name, as the other person will see it", name)], "Go on", async () => {
+      if (!name.value.trim()) return say("Type your name first.");
+      await shared.start(name.value); saveDiary(); return then();
+    }, toShared);
+  }
+  function choosePerson(title, yes, then, back) {
+    if (!sharedNotes().people.length) return say("You are not connected with anybody yet. In Shared Notes, choose Connect with a person first.");
+    if (shared.people.length === 1) return then(shared.people[0]);
+    const who = pick(shared.people.map(p => [p.id, p.name + (p.email ? ", " + p.email : "")]), shared.people[0].id);
+    formOf(title, [field("Person", who)], yes, () => then(shared.person(who.value)), back || toShared);
+  }
+  // Opens the email program. The locked words are copied too, in case it does not open.
+  function mail(email, kind, locked, done) {
+    const [subject, words] = SharedNotes.emailWords(kind, shared.me.name), body = words + "\n\n" + locked + "\n", to = email || "the other person";
+    const copied = N.copyText ? N.copyText(body) : copy(body);
+    let link = SharedNotes.mailto(email, subject, body);
+    const paste = link.length > (platform === "windows" ? 1900 : 100000);
+    if (paste) link = SharedNotes.mailto(email, subject, "");
+    const opened = N.openMail ? N.openMail(link) : false;
+    const byHand = copied ? "the locked message is copied, and you can paste it into an email to " + to + "." : "the locked message could not be copied.";
+    say(done + " " + (!opened ? "No email program could be opened, but " + byHand
+      : paste && copied ? "It is too long to put in the email by itself, so it is copied. Paste it into the email that opens, then send it to " + to + "."
+      : "Your email program is opening. Send it from there. " + (copied ? "If it does not open, paste it into an email to " + to + ". It is copied." : "")));
+  }
+  function sharedPage() {
+    if (leave) { const f = leave; leave = null; f(); }
+    const s = sharedNotes(), list = [...s.notes].reverse(), fresh = list.filter(n => n.new).length;
+    show("Shared Notes", [el("p", {}, list.length ? count(list.length, "note") + ", " + fresh + " new." : "No shared notes yet." + (s.people.length ? "" : " First choose Connect with a person. Help tells you how it works.")),
+      el("div", { className: "row" }, button("New shared note", newShared), button("Bring in an email", bringIn), button("Connect with a person", connectPage), button("People", peoplePage), button("Help", helpPage)),
+      el("ul", { className: "list" }, ...list.map(n => el("li", {}, button(s.title(n), () => sharedNote(n)))))]);
+    backTo = () => openTab(0);
+  }
+  function sharedNote(note, message) {
+    const s = sharedNotes();
+    if (note.new) { note.new = false; saveDiary(); }
+    const adding = area(note.draft);
+    const keep = () => { if (diary.data && note.draft !== adding.value) { note.draft = adding.value; saveDiary(); } };
+    const send = () => working(async () => {
+      s.add(note, adding.value); note.draft = adding.value = "";
+      const locked = await s.pack(note);
+      note.sent = true;
+      if (!await saveDiary() || !diary.data) return;
+      sharedNote(note);
+      mail(s.person(note.with).email, "note", locked, "The note is locked and ready.");
+    });
+    const parts = s.parts(note);
+    show(note.name + ", with " + s.nameOf(note.with), [
+      ...(parts.length ? parts.flatMap(p => [el("h2", {}, s.who(p)), el("div", { className: "page" }, p.text)]) : [el("p", {}, "This note is empty now.")]),
+      field("Add to the note", adding),
+      el("div", { className: "row" }, button("Send by email", send), button("Change my words", () => changeWords(note)),
+        button("Delete note", () => ask("Delete " + note.name + "?", "It goes away from this diary. The other person keeps their copy.", { text: "Delete it", click: () => { s.delete(note); saveDiary(); toShared(); say("Deleted " + note.name + "."); } }, "Keep it", () => sharedNote(note))),
+        button("Go back", toShared))]);
+    leave = keep; saveNow = () => { keep(); say("Saved."); }; backTo = toShared;
+    if (message) say(message);
+  }
+  function changeWords(note) {
+    const s = sharedNotes(), mine = s.myParts(note), back = () => sharedNote(note);
+    if (!mine.length) return say("You have not written in this note yet.");
+    const which = pick(mine.map((p, i) => [i, p.text.replace(/\s+/g, " ").slice(0, 60)]), mine.length - 1), words = area(mine[mine.length - 1].text);
+    which.onchange = () => { words.value = mine[which.value].text; };
+    formOf("Change my words", [mine.length > 1 ? field("Which words", which) : null, field("My words. Empty takes them away", words)].filter(Boolean), "Save", () => {
+      s.change(note, mine[which.value], words.value); saveDiary();
+      sharedNote(note, "Saved. Choose Send by email, so that " + s.nameOf(note.with) + " gets the change.");
+    }, back);
+  }
+  // A new note, also a copy of one from the Notes tab. "make" gives the name and the words.
+  async function sendNew(person, name, words) {
+    const s = sharedNotes(), note = s.newNote(person.id, name, words), locked = await s.pack(note);
+    note.sent = true;
+    if (!await saveDiary() || !diary.data) return;
+    openTab(7); sharedNote(note);
+    mail(person.email, "note", locked, "The note is locked and ready.");
+  }
+  function newShared() {
+    choosePerson("New shared note", "Write it", person => {
+      const name = text("", { maxLength: 80 }), words = area("");
+      formOf("New shared note with " + person.name, [field("Name of the note", name), field("Note", words)], "Send by email", () => words.value.trim() ? sendNew(person, name.value, words.value) : say("Write something first."), toShared);
+    });
+  }
+  function connectPage() {
+    withName(() => {
+      const email = text("", { type: "email" });
+      formOf("Connect with a person", [field("Their email address", email)], "Make the email", () => {
+        toShared(); mail(email.value.trim(), "hello", shared.hello(), "When they answer, copy their email and choose Bring in an email.");
+      }, toShared);
+    });
+  }
+  // What was copied, if it is an email from somebody else. If not, a place to paste it.
+  async function bringIn() {
+    sharedNotes();
+    const copied = N.clipboard ? N.clipboard() : "";
+    if (SharedNotes.hasMessage(copied)) try { if (await take(copied, true)) return; } catch (e) { return say(e.message); }
+    const words = area("");
+    formOf("Bring in an email", [field("Paste the whole email here", words)], "Bring it in", () => take(words.value, false), toShared);
+  }
+  // True when there was something in it from somebody else.
+  async function take(words, quiet) {
+    const s = sharedNotes(), all = await SharedNotes.findMessages(words), theirs = all.filter(m => !s.me || m.from !== s.me.id);
+    if (!theirs.length) { if (!quiet) say("That is an email you made yourself. Copy the one the other person sent you."); return false; }
+    const hello = theirs.find(m => m.t === "hello" && !s.person(m.from));
+    if (hello) { meet(hello, theirs.filter(m => m.t === "note")); return true; }
+    const notes = theirs.filter(m => m.t === "note");
+    if (!notes.length) { toShared(); say("You are already connected with " + s.nameOf(theirs[0].from) + "."); return true; }
+    if (!s.me) throw new Error("You are not connected with this person yet. Choose Connect with a person first.");
+    await takeNotes(notes);
+    return true;
+  }
+  async function takeNotes(messages) {
+    let note = null, fresh = 0;
+    for (const m of messages) { const r = await shared.bringIn(m); note = r.note; fresh += r.fresh; }
+    saveDiary(); toShared();
+    sharedNote(note, fresh ? count(fresh, "new part") + "." : "Nothing new. You already had all of it.");
+  }
+  function meet(m, notes) {
+    ask("Connect with " + m.name + "?", m.name + " wants to share notes with you.", { text: "Connect", click: () => withName(() => {
+      const email = text("", { type: "email" });
+      formOf("Email address of " + m.name, [field("Their email address", email)], "Save", async () => {
+        const p = await shared.connect(m, email.value);
+        saveDiary(); toShared();
+        if (m.re !== shared.me.id) return mail(p.email, "hello", shared.hello(p.id), p.name + " is added. Now send your answer, so that they can add you.");
+        if (notes.length) return takeNotes(notes);
+        say("You are connected with " + p.name + ". Now you can share notes.");
+      }, toShared);
+    }) }, "Not now", toShared);
+  }
+  function peoplePage() {
+    choosePerson("People", "Open", async p => {
+      const s = shared, email = text(p.email, { type: "email" }), number = await s.checkNumber(p);
+      formOf(p.name, [el("p", {}, "Check number: " + number + ". If you call each other and it is the same for both of you, nobody changed the emails on the way."), field("Their email address", email),
+        el("div", { className: "row" }, button("Send my connection email again", () => { p.email = email.value.trim(); saveDiary(); mail(p.email, "hello", s.hello(p.id), ""); }),
+          button("Remove this person", () => ask("Remove " + p.name + "?", "All the notes you share with them go away from this diary. They keep their own copies.", { text: "Remove", click: () => { s.disconnect(p); saveDiary(); toShared(); say("Removed " + p.name + "."); } }, "Keep", toShared)))],
+      "Save", () => { p.email = email.value.trim(); saveDiary(); toShared(); say("Saved " + p.name + "."); }, toShared);
+    });
+  }
 
   // ---- Settings ----
   function settingsPage() {
@@ -453,9 +608,16 @@
     const from = tab;
     show("Keeper Keyring help", [
       ...p("Your diary", "There is one page for every day, from January 1, 2027 to December 31, 2030. At the top of every page are the date and a famous quote of the day. Everything is saved by itself as you write."),
-      ...(phone ? [] : p("Keys", "Alt 1 to Alt 7: Diary, Notes, Contacts, Birthdays, Settings, Library, Reading Log.", "Alt Page Down and Alt Page Up: next day and previous day.", "Control T: today. Control G: go to a date. Control F: find words in your pages.", "F2: hear the date and the quote. Control S: save now. Control L: lock. F1: this help. Escape: go back.")),
+      ...(phone ? [] : p("Keys", "Alt 1 to Alt 8: Diary, Notes, Contacts, Birthdays, Settings, Library, Reading Log, Shared Notes.", "Alt Page Down and Alt Page Up: next day and previous day.", "Control T: today. Control G: go to a date. Control F: find words in your pages.", "F2: hear the date and the quote. Control S: save now. Control L: lock. F1: this help. Escape: go back.")),
       ...p("Library", "Every page you write on goes into the Library by itself, on a shelf for its month."),
       ...p("Reading Log", "List the books you read, when you started and finished them, and what you thought."),
+      ...p("Shared Notes", "Here you and another person can send notes back and forth, and add to each other's notes. They travel by email, and they are locked, so only the two of you can read them. Nothing else in your diary is ever shared.",
+        "First connect, once for each person. Choose Connect with a person, and send the email that opens. The other person copies that email, chooses Bring in an email in their Keeper Keyring, and sends you an email back. Copy that one, and choose Bring in an email.",
+        "To write to them, choose New shared note. To share a note you already have, open it in the Notes tab and choose Share this note. That sends a copy, and your own note stays as it is.",
+        "When a note comes by email, copy the whole email, and choose Bring in an email. Type under Add to the note, and choose Send by email. If you both add at the same time, both parts are kept.",
+        "Send by email opens your email program, and you send it from there. The locked note is also copied, so you can paste it into an email yourself.",
+        "You can change or take away your own words, but not the other person's. They see the change when they bring in your next email.",
+        "A diary on your phone and a diary on your computer count as two people. You can connect them with each other too."),
       ...p("Birthdays", phone ? "Another app's files cannot be reached on a phone, so birthdays do not go into Talking Calendar by themselves. Use the button Add it to my phone's calendar. If Talking Calendar merges your Google Calendar, it gets them from there." : "Birthdays go into Talking Calendar, which reminds you the day before, on the day, or both. Names and dates sent there can be read without your diary password."),
       ...p("Daily reminder", phone ? "Once a day a notification comes across the top of your phone, and TalkBack can read it. Allow notifications when the phone asks." : "Once a day a message goes across the top of the screen, with a chime, and it is spoken.", "It starts on January 1, 2027, and does not come if you have already written that day."),
       ...p("Your password", "Your words are scrambled on this " + (phone ? "phone" : "computer") + ". Without the password or the recovery code, nobody can open the diary, not even the people who made it.", "This diary is separate from a diary on your other computers or phones."),
@@ -478,7 +640,7 @@
     if (!diary.data || $("tabs").hidden) return;
     const k = e.key, ctrl = e.ctrlKey && !e.altKey, alt = e.altKey && !e.ctrlKey;
     let act = null;
-    if (alt && /^[1-7]$/.test(k)) act = () => openTab(k - 1);
+    if (alt && /^[1-8]$/.test(k)) act = () => openTab(k - 1);
     else if (alt && k === "PageDown" && tab === 0) act = () => turn(1);
     else if (alt && k === "PageUp" && tab === 0) act = () => turn(-1);
     else if (ctrl) act = { t: goToday, g: datePage, f: findPage, l: () => lock(), s: () => { if (leave && backTo && saveNow && tab !== 0) saveNow(); else { flush(); say("Saved."); } } }[k.toLowerCase()];

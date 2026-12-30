@@ -1,12 +1,14 @@
 // Runs the real Windows program (windows/app + www) on a hidden screen and uses it.
 // Started by tests/windows_check.sh with private folders. Sound is muted.
 "use strict";
-const { app, BrowserWindow, screen } = require("electron"), fs = require("fs"), path = require("path"), assert = require("assert");
+const { app, BrowserWindow, screen, shell, clipboard } = require("electron"), fs = require("fs"), path = require("path"), assert = require("assert");
 app.commandLine.appendSwitch("mute-audio");
 const remind = process.argv.includes("--remind") || process.argv.includes("--remind-now");
 require(path.join(process.env.DD_APP, "main.js"));
 const data = path.join(app.getPath("appData")), pics = process.env.DD_PICS, wait = ms => new Promise(r => setTimeout(r, ms));
-const errors = [];
+const errors = [], links = [];
+shell.openExternal = async link => { links.push(link); };      // no real email program
+const friend = async () => { const { execFileSync } = require("child_process"), a = execFileSync("python3", [path.join(__dirname, "pretend_friend.py"), path.join(data, "friend.json"), links.pop()], { encoding: "utf8" }); await clipboard.writeText(a); };
 app.on("web-contents-created", (_e, c) => c.on("console-message", e => { if (["error", "warning"].includes(e.level)) errors.push(e.message); }));
 (async () => {
   await app.whenReady(); await wait(1500);
@@ -63,6 +65,21 @@ app.on("web-contents-created", (_e, c) => c.on("console-message", e => { if (["e
   await key("1", "alt"); assert.match(await body(), /Today is Joe's birthday, turning 67/);
   await key("4", "alt"); await press("Joe"); await press("Delete birthday"); await press("Delete it"); assert.ok(!/Joe/.test(fs.readFileSync(list, "utf8")));
   await key("7", "alt"); await press("New book"); await type("Heidi"); await js("document.querySelectorAll('input[type=checkbox]')[1].click()"); await checkPage("book"); await pic("w6-book"); await press("Save book"); assert.match(await status(), /Heidi, finished March 10, 2027\. That is 1 book finished in 2027/);
+  // Shared notes, with a pretend Carol
+  const long = "Josh wants milk", at = async (t, what) => until(async () => (await title()).startsWith(t), what || t);
+  await key("8", "alt"); assert.match(await body(), /First choose Connect/); await checkPage("shared"); await press("Connect with"); await type("Josh"); await key("Return"); await at("Connect with a person");
+  await checkPage("connect"); await type("carol@example.org"); await key("Return"); await until(() => links.length, "connection email"); assert.match(await status(), /email program is opening/); await friend();
+  await press("Bring in"); await at("Connect with Carol?"); await press("Connect"); await at("Email address of Carol"); await js("document.querySelector('input').focus()"); await type("carol@example.org"); await key("Return"); await until(async () => /connected with Carol/.test(await status()), "connected");
+  await press("New shared note"); await at("New shared note with Carol"); await type("Food"); await key("Tab"); await type(long); await checkPage("new shared"); await press("Send by email"); await until(() => links.length, "note email"); await at("Food, with Carol");
+  // Long notes do not fit in a Windows link, so they are pasted: the copied text is what Carol gets.
+  const viaClipboard = async () => { const l = links.pop(); links.push(l.includes("KEEPER") ? l : "mailto:carol@example.org?body=" + encodeURIComponent(await clipboard.readText())); await friend(); };
+  await viaClipboard(); await press("Go back"); await press("Bring in"); await until(async () => /1 new part/.test(await status()), "answer"); assert.match(await body(), /Carol says eggs/); await checkPage("shared note"); await pic("w9-shared");
+  await js("document.querySelector('textarea').focus()"); await type("And tea. ".repeat(120)); await press("Send by email"); await until(() => links.length, "third email"); assert.match(await status(), /too long .* Paste it/); await viaClipboard();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(data, "friend.json"))).shared.notes[0].parts.length, 4);
+  await press("Change my words"); await checkPage("change"); await press("Go back"); await press("Go back"); await press("People"); await at("Carol"); assert.match(await body(), /Check number: \d{4} \d{4} \d{4}\./); await checkPage("person");
+  await key("2", "alt"); await press("Shopping"); await press("Share this note"); await at("Shopping, with Carol"); await until(() => links.length, "a note from Notes"); links.pop();
+  await clipboard.writeText("nothing"); await key("8", "alt"); await press("Bring in"); await at("Bring in an email"); await checkPage("paste"); await type("hello"); await press("Bring it in"); assert.match(await status(), /no whole Keeper Keyring message/);
+  fs.unlinkSync(path.join(data, "friend.json"));
   await key("5", "alt"); await checkPage("settings"); await pic("w7-settings");
   await js("(s => { s.value = 2; s.onchange(); })([...document.querySelectorAll('select')][0])"); await checkPage("settings, very large"); await key("1", "alt"); await checkPage("day, very large"); await pic("w8-large");
   await key("F1"); assert.match(await title(), /help/); await checkPage("help"); await key("Escape"); assert.match(await title(), /March 10/);
@@ -79,7 +96,7 @@ app.on("web-contents-created", (_e, c) => c.on("console-message", e => { if (["e
   await type("tulip"); await key("Return"); await until(async () => /March 10/.test(await title()), "tulip works"); assert.match(await js("document.querySelector('textarea').value"), /Last words/);
   await key("End", "control"); await type(" Closing words"); 
   assert.deepEqual(errors, []);
-  const all = fs.readFileSync(data + "/DailyDiary/diary.json", "utf8"); assert.ok(!/cookies|Heidi|Milk/.test(all));
+  const all = fs.readFileSync(data + "/DailyDiary/diary.json", "utf8"); assert.ok(!/cookies|Heidi|Milk|milk|carol@/.test(all));
   app.on("quit", () => console.log("WINDOW TEST PASSED"));
   win.close();
 })().catch(e => { console.log("FAILED", e); app.exit(1); });

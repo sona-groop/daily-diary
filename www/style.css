@@ -11,7 +11,7 @@ body.size2 { font-size: 31px; }
 #tabs[hidden] { display: none; }
 #tabs button { width: auto; margin: 0; padding: 10px 14px; }
 #tabs button[aria-current] { background: var(--line); color: var(--paper); font-weight: bold; }
-main { max-width: 900px; margin: 0 auto; padding: 8px 14px 90px; }
+main { max-width: 900px; margin: 0 auto; padding: 8px 14px 30vh; }
 h1 { font-size: 1.5em; margin: .3em 0; }
 h1:focus { outline: none; }
 .quote { font-style: italic; }

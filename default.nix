@@ -3,12 +3,12 @@
 
 pkgs.python3Packages.buildPythonApplication {
   pname = "keeper-keyring";
-  version = "1.2.3";
+  version = "1.3.0";
   format = "other";
   # Only what the Linux version needs, not the Windows and Android builds.
   src = with pkgs.lib.fileset; toSource {
     root = ./.;
-    fileset = unions [ ./daily_diary.py ./diary_core.py ./data ./sounds ./LICENSE ./tests/test_core.py ];
+    fileset = unions [ ./daily_diary.py ./diary_core.py ./shared_notes.py ./data ./sounds ./LICENSE ./tests/test_core.py ];
   };
   nativeBuildInputs = [ pkgs.wrapGAppsHook3 pkgs.gobject-introspection ];
   buildInputs = [ pkgs.gtk3 pkgs.at-spi2-core pkgs.gsettings-desktop-schemas ];
@@ -19,6 +19,7 @@ pkgs.python3Packages.buildPythonApplication {
   installPhase = ''
     d=$out/share/daily-diary
     install -Dm644 diary_core.py $d/diary_core.py
+    install -Dm644 shared_notes.py $d/shared_notes.py
     install -Dm644 data/quotes.json $d/data/quotes.json
     install -Dm644 -t $d/sounds sounds/*.wav
     install -Dm644 LICENSE $d/LICENSE
@@ -37,7 +38,7 @@ pkgs.python3Packages.buildPythonApplication {
   '';
   # The finished program starts and finds all its parts.
   doInstallCheck = true;
-  installCheckPhase = "$out/bin/daily-diary --version | grep -q 1.2.3";
+  installCheckPhase = "$out/bin/daily-diary --version | grep -q 1.3.0";
   meta = {
     description = "A locked daily diary for four years, for blind and sighted people";
     license = pkgs.lib.licenses.agpl3Plus;

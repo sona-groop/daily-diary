@@ -12,6 +12,7 @@ os.environ["XDG_DATA_HOME"] = T + "/share"
 os.environ["XDG_CONFIG_HOME"] = T + "/config"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import diary_core as core  # noqa: E402
+import shared_notes as sharing  # noqa: E402
 
 D = datetime.date
 START = D(2027, 1, 1)
@@ -171,6 +172,93 @@ class Reminder(unittest.TestCase):
         core.write_file(core.settings_path(), '{"hour": "x", "size": 2}')
         s = core.load_settings()
         self.assertEqual((s["hour"], s["size"]), (20, 2))
+
+
+class SharedNotes(unittest.TestCase):
+    def setUp(self):
+        self.josh, self.carol = sharing.Shared({}), sharing.Shared({})
+        self.josh.start(" Josh ")
+        self.carol.start("Carol")
+        self.c = self.josh.connect(sharing.find_messages(self.carol.hello())[0], "c@example.org")
+        self.j = self.carol.connect(sharing.find_messages(self.josh.hello())[0], "j@example.org")
+
+    def send(self, a, note, b):
+        text = a.pack(note)
+        note["sent"] = True
+        return b.bring_in(sharing.find_messages("Hello!\n> " + text.replace("\n", "\r\n> ") + "\nbye")[0])
+
+    def test_back_and_forth(self):
+        self.assertEqual(self.josh.check_number(self.c), self.carol.check_number(self.j))
+        n = self.josh.new_note(self.c["id"], "Food", "Milk \u2603")
+        self.assertNotIn("Milk", self.josh.pack(n))
+        m, fresh = self.send(self.josh, n, self.carol)
+        self.assertEqual((fresh, m["new"], m["sent"], self.carol.title(m)), (1, True, True, "Food, with Josh, new"))
+        # Both add at once; both parts are kept, and an email that comes twice changes nothing.
+        self.carol.add(m, "Eggs")
+        self.josh.add(n, "Tea")
+        self.assertEqual(self.send(self.carol, m, self.josh)[1], 1)
+        self.assertFalse(n["sent"])                     # she does not have Tea yet
+        self.assertEqual(self.send(self.josh, n, self.carol)[1], 1)
+        self.assertEqual(self.send(self.josh, n, self.carol)[1], 0)
+        self.assertEqual(self.josh.read(n).count("\n\n"), 2)
+        self.assertEqual({p["text"] for p in m["parts"]}, {"Milk \u2603", "Eggs", "Tea"})
+        self.assertEqual({p["text"] for p in n["parts"]}, {p["text"] for p in m["parts"]})
+
+    def test_answers_come_after_with_a_wrong_clock(self):
+        n = self.josh.new_note(self.c["id"], "x", "first")
+        n["parts"][0]["when"] = "2031-01-01T10:00:00Z"
+        m, _ = self.send(self.josh, n, self.carol)
+        self.carol.add(m, "second")
+        self.carol.add(m, "third")
+        self.assertEqual([p["text"] for p in self.carol.parts(m)], ["first", "second", "third"])
+
+    def test_own_words_only(self):
+        n = self.josh.new_note(self.c["id"], "", "One\nmore")
+        self.assertEqual(n["name"], "One more")
+        m, _ = self.send(self.josh, n, self.carol)
+        self.josh.change(n, n["parts"][0], "Two")
+        self.assertEqual(self.send(self.josh, n, self.carol)[1], 1)
+        self.assertIn("Two", self.carol.read(m))
+        m["parts"][0].update(text="Forged", rev=9)
+        self.send(self.carol, m, self.josh)
+        self.assertNotIn("Forged", self.josh.read(n))
+        self.josh.change(n, n["parts"][0], "")
+        n["parts"][0]["rev"] = 10
+        self.send(self.josh, n, self.carol)
+        self.assertEqual(self.carol.read(m), "")
+
+    def test_strangers_and_damage(self):
+        eve = sharing.Shared({})
+        eve.start("Eve")
+        n = self.josh.new_note(self.c["id"], "x", "secret")
+        text = self.josh.pack(n)
+        eve.connect(sharing.find_messages(self.josh.hello())[0], "")
+        with self.assertRaises(sharing.Problem):
+            eve.bring_in(sharing.find_messages(text)[0])
+        for bad in ("", "hello", text[:80], sharing.START + "abcd" + sharing.END, sharing.START + sharing.END):
+            with self.assertRaises(sharing.Problem):
+                sharing.find_messages(bad)
+        m = sharing.find_messages(text)[0]
+        m["box"] = "A" + m["box"][1:] if m["box"][0] != "A" else "B" + m["box"][1:]
+        with self.assertRaises(sharing.Problem):
+            self.carol.bring_in(m)
+        self.assertEqual(self.carol.notes, [])
+        self.assertEqual(len(sharing.find_messages(text + "\n" + self.josh.hello())), 2)
+
+    def test_kept_in_the_locked_diary(self):
+        d = core.Diary(os.path.join(tempfile.mkdtemp(), "d.json"))
+        d.create("rose")
+        s = sharing.Shared(d.data)
+        s.start("Josh")
+        d.save()
+        with open(d.path) as f:
+            self.assertNotIn(s.me["secret"], f.read())
+        d.lock()
+        d.unlock("rose")
+        self.assertEqual(sharing.Shared(d.data).me["name"], "Josh")
+
+    def test_mailto(self):
+        self.assertEqual(sharing.mailto("a@b.org", "A b", "x+/=\ny"), "mailto:a@b.org?subject=A%20b&body=x%2B%2F%3D%0D%0Ay")
 
 
 class Sounds(unittest.TestCase):

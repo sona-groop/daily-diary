@@ -11,6 +11,7 @@ A locked diary for four years, for blind and sighted people. For Linux and Sona,
 - Locked with your password (AES-256). A recovery code opens it if you forget the password. Without one of the two, nobody can open it.
 - A Library: every page you write on goes there by itself, on a shelf for its month, with a search.
 - A Reading Log for books: title, author, when you started and finished, and what you thought.
+- Shared Notes: send notes back and forth with another person, add to each other's notes, and share notes you already have. They travel by email, locked, so only the two of you can read them.
 - Extra pages for notes, contacts and birthdays.
 - Birthdays show on their diary page and go into [Talking Calendar](https://github.com/sona-groop/talking-calendar), which reminds you.
 
@@ -22,13 +23,22 @@ Windows: download KeeperKeyring-Setup.exe from the newest release and run it. Wi
 
 Android 8 or newer: download KeeperKeyring.apk from the newest release and open it.
 
-Each computer or phone has its own diary. They are not joined together.
+Each computer or phone has its own diary. They are not joined together, but notes can be shared between them.
 
 On Windows, birthdays go into Talking Calendar by themselves, as on Linux. A phone app cannot reach another app's files, so on Android a button adds the birthday to the phone's own calendar instead.
 
 Linux:
 
-With Nix: `nix-build`, then `result/bin/daily-diary`. Or `nix profile install -f .`
+`bash scripts/build-linux.sh` installs it with a menu entry, on Sona, NixOS, Arch, Debian, Ubuntu and Fedora. Or, with Nix: `nix-build`, then `result/bin/daily-diary`. Or `nix profile install -f .`
+
+## Shared Notes
+
+1. Choose Connect with a person, and send the email that opens.
+2. The other person copies that email, chooses Bring in an email, and sends the answer. Bring their answer in the same way. This is needed only once.
+3. Choose New shared note, or Share this note in the Notes tab. Send the email that opens.
+4. When a note comes, copy the whole email and choose Bring in an email. Add your words and choose Send by email.
+
+The program itself never uses the internet. It hands the locked note to your email program, and you send it. If both of you add at the same time, both parts are kept. Each diary has its own key (ECDH P-256, HKDF, AES-256-GCM), and only its open half goes by email. People shows a check number: if it is the same for both of you, nobody changed the emails on the way. The email service can see who writes to whom, but not the words or the name of the note.
 
 ## What is private
 

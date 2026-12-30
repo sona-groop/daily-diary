@@ -64,13 +64,13 @@ def press(pattern):
     for _ in range(8):
         n = next((n for n in nodes() if re.search(pattern, words(n)) and "Button" in n["class"]), None)
         x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n["bounds"])) if n else (0, 9999, 0, 9999)
-        if n and y1 > 140 and y2 - y1 > 60 and x2 > x1:
+        if n and y1 > 80 and y2 - y1 > 60 and x2 > x1:
             return tap(n)
         # Scrolled out of sight: back up for what is above, down for the rest.
-        up = n and y1 <= 140
+        up = n and y1 <= 80
         adb("shell", "input swipe 1060 %d 1060 %d 300" % ((500, 1000) if up else (1000, 500)))
         time.sleep(0.5)
-    raise SystemExit("FAILED: could not reach the button %r" % pattern)
+    raise SystemExit("FAILED: could not reach the button %r. On the screen: %s" % (pattern, " | ".join("%s %s" % (words(m), m["bounds"]) for m in nodes() if words(m))))
 
 
 def typing(n, text):
@@ -184,7 +184,62 @@ hide_keyboard()
 press("Open my diary")
 find("My first page and more|and more", "EditText")
 ok("the right password opens it, and the last words were saved")
+# Shared notes. The other person is made here; their email is typed in.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import shared_notes as sharing  # noqa: E402
+carol = sharing.Shared({})
+carol.start("Carol")
+
+
+def opened_mail():
+    time.sleep(2)
+    top = adb("shell", "dumpsys activity activities | grep -m1 -i topResumedActivity")
+    if APP not in top:
+        print("the email app:", top.split("/")[0].split()[-1])
+        start()
+        return True
+    return any("No email program could be opened" in words(n) for n in nodes())
+
+
+press("^Shared Notes$")
+press("^Bring in an email$")
+n = find("", "EditText")
+tap(n)
+for part in carol.hello().replace("\n", " ").split(" "):
+    adb("shell", "input text '%s%%s'" % part)
+hide_keyboard()
+press("^Bring it in$")
+find("Connect with Carol")
+press("^Connect$")
+typing(boxes()[0], "Josh")
+hide_keyboard()
+press("^Go on$")
+find("Email address of Carol")
+typing(boxes()[0], "carol@example.org")
+hide_keyboard()
+press("^Save$")
+ok("connects with a person, and the answer goes to the email app", opened_mail())
+press("^New shared note$")
+find("New shared note with Carol")
+typing(boxes()[0], "Food")
+hide_keyboard()
+typing(boxes()[1], "Josh wants milk")
+hide_keyboard()
+press("^Send by email$")
+ok("a new note goes to the email app", opened_mail())
+find("Josh wants milk")
+pic("a5-shared")
+adb("shell", "input swipe 1060 1200 1060 400")      # past the message at the bottom
+time.sleep(1)
+press("^Go back$")
+press("^Bring in an email$")
+n = find("", "EditText")
+ok("the phone's own copied email is not taken for an answer", "Paste the whole email here" in " ".join(map(words, nodes())))
+tap(n)
+adb("shell", "input keyevent 279")
+time.sleep(1)
+ok("the locked note was copied", any("KEEPER KEYRING START" in words(n) and "Josh wants" not in words(n) for n in boxes()))
 log = adb("logcat", "-d")
-bad = [l for l in log.splitlines() if ("FATAL EXCEPTION" in l) or ("chromium" in l and "Uncaught" in l)]
+bad = [l for l in log.splitlines() if ("Process: " + APP in l) or ("chromium" in l and "Uncaught" in l)]
 ok("no crashes " + " ".join(bad), not bad)
 print("ANDROID TEST PASSED")

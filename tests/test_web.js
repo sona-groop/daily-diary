@@ -2,7 +2,7 @@
 // PYTHON names a python3 with the cryptography module.
 "use strict";
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path"), { execFileSync } = require("child_process");
-const C = require("../www/diary.js"), calendar = require("../windows/app/calendar.js");
+const C = require("../www/diary.js"), S = require("../www/shared.js"), calendar = require("../windows/app/calendar.js");
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "ddweb-"));
 const py = (...a) => JSON.parse(execFileSync(process.env.PYTHON || "python3", [path.join(__dirname, "web_pair.py"), ...a], { encoding: "utf8" }));
 const store = f => ({ load: () => fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null, save: t => fs.writeFileSync(f, t) });
@@ -35,6 +35,21 @@ const rejects = (p, name) => assert.rejects(p, e => e.name === name);
   e.data.birthdays = [{ name: "Ann", month: 2, day: 29, year: 2000 }];
   assert.deepEqual(e.birthdaysOn("2027-02-28"), ["Today is Ann's birthday, turning 27."]); assert.equal(e.birthdaysOn("2028-02-28").length, 0);
   fs.writeFileSync(g, "nonsense"); await rejects(new C.Diary(store(g)).unlock("rose"), "damaged");
+
+  // Shared notes, back and forth with the Linux version
+  const a = new S.Shared(e.data), side = path.join(T, "side.json"); await a.start("  Ann  "); assert.equal(a.me.name, "Ann");
+  const first = py("shared", side, a.hello(), ""), [hi] = await S.findMessages("> " + first.hello.replace(/\n/g, "\r\n> ") + "\nregards");
+  assert.equal(hi.re, a.me.id); const zoe = await a.connect(hi, "z@example.org"); assert.equal(zoe.name, "Zo\u00eb"); assert.equal(await a.checkNumber(zoe), first.number);
+  const n1 = a.newNote(zoe.id, "", "Caf\u00e9\nat noon"); assert.equal(n1.name, "Caf\u00e9 at noon"); assert.match(a.title(n1), /with Zo\u00eb, not emailed yet$/);
+  const two = py("shared", side, "", await a.pack(n1)); assert.equal(two.fresh, 1); assert.match(two.read, /^Ann, .* [AP]M:\nCaf\u00e9\nat noon/); n1.sent = true;
+  a.add(n1, "And tea"); const r = await a.bringIn((await S.findMessages(two.note))[0]);
+  assert.equal(r.note, n1); assert.equal(r.fresh, 1); assert.equal(n1.sent, false); assert.deepEqual(new Set(a.parts(n1).map(p => p.text)), new Set(["Caf\u00e9\nat noon", "And tea", "From Linux \u2603"]));
+  assert.equal((await a.bringIn((await S.findMessages(two.note))[0])).fresh, 0); assert.equal(n1.parts.length, 3);
+  const linuxPart = n1.parts.find(p => p.by === zoe.id); linuxPart.text = "Forged"; linuxPart.rev = 9;
+  a.change(n1, n1.parts[0], "Caf\u00e9 at one"); const three = py("shared", side, "", await a.pack(n1)); assert.equal(three.fresh, 2); assert.ok(!three.read.includes("Forged") && three.read.includes("at one"));
+  const eve = new S.Shared({}); await eve.start("Eve"); await rejects(eve.bringIn((await S.findMessages(two.note))[0]), "problem");
+  for (const bad of ["", "hello", two.note.slice(0, 90), "[KEEPER KEYRING START]abcd[KEEPER KEYRING END]"]) await rejects(S.findMessages(bad), "problem");
+  assert.equal(S.mailto("a@b.org", "A b", "x+/=\ny"), "mailto:a@b.org?subject=A%20b&body=x%2B%2F%3D%0D%0Ay");
 
   // Talking Calendar
   const tc = path.join(T, "tc"), mine = "7\t2026-12-30\t09:00\tonce\t0\t0\t0\tDentist"; fs.mkdirSync(path.join(tc, "players", "Mary_Ann"), { recursive: true });

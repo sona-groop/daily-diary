@@ -161,6 +161,6 @@ var DiaryCore = (function () {
       early: { both: [1440, 0], day: [0], before: [1440] }[b.warn || "both"] };
   }
 
-  return { Diary, MONTHS, FIRST_DAY, today, addDays, daysInMonth, longDate, shortDate, quoteFor, calendarEntry, cleanCode, scrypt };
+  return { Diary, MONTHS, FIRST_DAY, today, addDays, daysInMonth, longDate, shortDate, quoteFor, calendarEntry, cleanCode, scrypt, locking: { seal, open, b64, unb64 } };
 })();
 if (typeof module !== "undefined") module.exports = DiaryCore;

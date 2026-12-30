@@ -94,6 +94,35 @@ t "rose"; k Return; sleep 2.5; k alt+7; python3 "$HERE/tree.py" > "$T/tree6"; ok
 k ctrl+q; sleep 1; ok "closed" '! kill -0 $A 2>/dev/null'
 ok "books are not readable in the files" '! grep -rqi "Heidi\|Spyri" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"'
 ;;
+shared)
+# A stand-in email program, which writes down the link it is given.
+mkdir -p "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME"; printf '#!/bin/sh\nprintf "%%s" "$1" > "%s/link"\n' "$T" > "$T/mailer"; chmod +x "$T/mailer"
+printf '[Desktop Entry]\nType=Application\nName=Mailer\nExec=%s/mailer %%u\nMimeType=x-scheme-handler/mailto;\n' "$T" > "$XDG_DATA_HOME/applications/mailer.desktop"
+printf '[Default Applications]\nx-scheme-handler/mailto=mailer.desktop\n' > "$XDG_CONFIG_HOME/mimeapps.list"
+friend() { for i in $(seq 20); do [ -s "$T/link" ] && break; sleep 0.3; done; python3 "$HERE/pretend_friend.py" "$T/friend.json" "$(cat "$T/link")" 2>"$T/came" >"$T/answer"; r=$?; rm -f "$T/link"; [ $r = 0 ] || cat "$T/came"; xclip -i -selection clipboard < "$T/answer" >/dev/null 2>&1; sleep 0.3; return $r; }
+make
+k alt+8; ok "says how to begin" 'said "Shared Notes. No shared notes yet. First choose Connect"'
+k alt+c; focus "Your name"; t "Josh"; k Return; focus "Connect with a person"; t "carol@example.org"; k Return; sleep 1
+ok "the connection email opens" friend; focus "Keeper Keyring"
+k alt+b; sleep 0.5; pic 17-connect; k alt+c; focus "Email address of Carol"; t "carol@example.org"; k Return; focus "Keeper Keyring"
+ok "connected" 'said "You are connected with Carol"'
+k alt+w; focus "New shared note with Carol"; t "Food"; k Tab; t "Josh wants milk"; pic 18-new; k alt+s; sleep 1
+ok "the note reaches her" 'friend && grep -q "Josh wants milk" "$T/came"'; focus "Keeper Keyring"
+k alt+b; sleep 0.5; ok "her answer comes in" 'said "Food, with Carol: 1 new part"'
+python3 "$HERE/tree.py" > "$T/tree2"; pic 19-shared
+ok "the note is read first, and all has names" 'grep -q "text | The note.*FOCUSED" "$T/tree2" && grep -q "text | Add to the note" "$T/tree2" && grep -q "list item | Food, with Carol |" "$T/tree2"'
+k alt+a; t "And tea"; k alt+s; sleep 1; ok "adding to it" 'friend && [ $(grep -c "milk\|eggs\|And tea" "$T/came") = 3 ]'; focus "Keeper Keyring"
+k alt+a; t "Not finished"; k alt+m; focus "Change my words"; k Escape; focus "Keeper Keyring"
+k alt+2; t "My own note"; k Tab; t "Only a copy"; k alt+h; sleep 1
+ok "a note from the Notes tab" 'friend && grep -q "Only a copy" "$T/came"'; focus "Keeper Keyring"
+printf nothing | xclip -i -selection clipboard >/dev/null 2>&1; k alt+b; focus "Bring in an email"; python3 "$HERE/tree.py" > "$T/tree3"; pic 20-paste
+ok "a place to paste" 'grep -q "text | Paste the whole email here.*FOCUSED" "$T/tree3"'; k Escape; focus "Keeper Keyring"
+k alt+p; focus "Carol"; pic 21-person; python3 "$HERE/tree.py" > "$T/tree4"; k Escape; focus "Keeper Keyring"
+k ctrl+l; python3 "$HERE/tree.py" > "$T/tree5"; ok "nothing readable when locked" '! grep -qi "Carol\|Food" "$T/tree5"'
+t "rose"; k Return; sleep 2.5; k alt+8; ok "notes are kept" 'said "Shared Notes. 2 notes, 0 new"'; k Down; python3 "$HERE/tree.py" > "$T/tree6"; pic 22-kept
+k ctrl+q; sleep 1; ok "closed" '! kill -0 $A 2>/dev/null'
+ok "shared notes are not readable in the files" '! grep -rqi "milk\|eggs\|carol@" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"'
+;;
 reminder)
 make
 ok "begins on January 1, 2027" 'said "Your diary begins on Friday, January 1, 2027"'

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Keeper Keyring for Android. Copyright (C) 2026 Carol and Josh (jhdrummer3).
-// Shows the pages (assets/www) and gives them the phone's files, reminder and calendar. It never uses the internet.
+// Shows the pages (assets/www) and gives them the phone's files, reminder and calendar. It never uses the internet; shared notes are handed to the email app.
 package com.carolweeks.dailydiary;
 
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.CalendarContract;
@@ -113,6 +116,33 @@ public class MainActivity extends Activity {
             runOnUiThread(MainActivity.this::askForNotifications);
             Reminder.show(MainActivity.this);
             return true;
+        }
+
+        @JavascriptInterface
+        public boolean copyText(String text) {
+            try {
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Keeper Keyring", text));
+                return true;
+            } catch (RuntimeException e) {      // too long for the phone's clipboard
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String clipboard() {
+            ClipData c = getSystemService(ClipboardManager.class).getPrimaryClip();
+            return c == null || c.getItemCount() == 0 ? "" : String.valueOf(c.getItemAt(0).coerceToText(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public boolean openMail(String link) {
+            if (!link.startsWith("mailto:")) return false;
+            try {
+                startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse(link)));
+                return true;
+            } catch (ActivityNotFoundException e) {
+                return false;
+            }
         }
 
         /** Opens the phone's calendar with a yearly birthday filled in. */

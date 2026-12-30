@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Keeper Keyring for Windows. Copyright (C) 2026 Carol and Josh (jhdrummer3).
-// Shows the pages in www in a window that NVDA, JAWS and Narrator can read. It never uses the internet.
+// Shows the pages in www in a window that NVDA, JAWS and Narrator can read. It never uses the internet; shared notes are handed to the email program.
 // Started with --remind (by the Windows Task Scheduler, once a day) it only shows and says the reminder.
 "use strict";
-const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, clipboard, shell } = require("electron");
 const fs = require("fs"), path = require("path"), { execFile, spawn } = require("child_process");
 const calendar = require("./calendar.js"), { writeFile } = calendar;
 const TASK = "Daily Diary reminder" /* the old name, so an update keeps the same task */, FIRST_DAY = "2027-01-01";
@@ -73,6 +73,13 @@ const answers = {
   calendarPerson: chosen => talking.person(chosen),
   calendarRun: runCalendar,
   calendarChange: pair => { try { return talking.change(...JSON.parse(pair)) ? "done" : "waiting"; } catch (e) { return "error"; } },
+  copyText: async text => { try { await clipboard.writeText(String(text)); return true; } catch (e) { return false; } },
+  clipboard: async () => { try { return String(await clipboard.readText() || ""); } catch (e) { return ""; } },
+  openMail: link => {
+    if (!/^mailto:/.test(link)) return false;
+    shell.openExternal(link).catch(() => {});      // the page also says that the message is copied
+    return true;
+  },
   openCalendar: () => {
     const places = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs"), process.env.ProgramFiles, process.env["ProgramFiles(x86)"], app.getPath("desktop"), app.getPath("downloads"),
       process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "DailyUpdater")].filter(Boolean);
@@ -83,8 +90,9 @@ const answers = {
     return false;
   }
 };
-for (const [name, answer] of Object.entries(answers)) ipcMain.on(name, (e, arg) => {
-  try { e.returnValue = answer(arg); } catch (err) { e.returnValue = name === "save" ? false : null; dialog.showErrorBox("Keeper Keyring", String(err.message)); }
+for (const [name, answer] of Object.entries(answers)) ipcMain.on(name, async (e, arg) => {
+  // The clipboard may answer later (a Promise); everything else answers at once.
+  try { const r = answer(arg); e.returnValue = r instanceof Promise ? await r : r; } catch (err) { e.returnValue = name === "save" ? false : null; dialog.showErrorBox("Keeper Keyring", String(err.message)); }
 });
 
 if (!reminding && !app.requestSingleInstanceLock()) app.quit();

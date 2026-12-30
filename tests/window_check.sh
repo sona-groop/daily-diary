@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Window test on a hidden screen, with its own folders, D-Bus, sound and speech.
 # Usage: tests/window_check.sh PATH_TO_daily-diary [FOLDER_FOR_PICTURES] [PART]
-# The parts (diary, records, library, reminder) run at the same time, each in its own session.
+# The parts (diary, records, library, shared, reminder) run at the same time, each in its own session.
 # Needs faketime, Xvfb, xdotool, import (ImageMagick), dbus-run-session and python3 with Atspi.
 set -u
 APP=$1; HERE=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${3:-}" ]; then
   O=$(mktemp -d /tmp/ddo.XXXX); r=0; pids=()
-  for p in diary records library reminder; do "$0" "$1" "${2:-$O/pics}" $p > "$O/$p" 2>&1 & pids+=($!); done
+  for p in diary records library shared reminder; do "$0" "$1" "${2:-$O/pics}" $p > "$O/$p" 2>&1 & pids+=($!); done
   for i in "${pids[@]}"; do wait $i || r=1; done
-  for p in diary records library reminder; do echo "=== $p"; cat "$O/$p"; done
+  for p in diary records library shared reminder; do echo "=== $p"; cat "$O/$p"; done
   rm -rf "$O"; [ $r = 0 ] && echo "ALL WINDOW TESTS PASSED" || echo "WINDOW TESTS FAILED"; exit $r
 fi
 PART=$3

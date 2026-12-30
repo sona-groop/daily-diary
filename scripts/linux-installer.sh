@@ -123,7 +123,7 @@ fi
 is_nixos && die "on NixOS (Sona) $NAME needs a Nix build file, and this download has none. Use Daily Updater, or ask for a Nix build."
 
 # ---- 3. the app's own Linux installer ---------------------------------------------------------
-if [ -f "$S/scripts/build-linux.sh" ]; then
+if [ -z "${FROM_BUILD_LINUX:-}" ] && [ -f "$S/scripts/build-linux.sh" ]; then
   say "Running $NAME's own Linux installer."
   (cd "$S" && bash scripts/build-linux.sh)
   exit $?

@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import diary_core as core  # noqa: E402
+import shared_notes as sharing  # noqa: E402
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
@@ -38,6 +39,7 @@ Alt 4: Birthdays
 Alt 5: Settings
 Alt 6: Library
 Alt 7: Reading Log
+Alt 8: Shared Notes
 
 Keys in the diary
 Alt Page Down: next day
@@ -59,6 +61,16 @@ Every page you write on goes into the Library by itself. There is a shelf for ea
 
 The Reading Log
 List the books you read here: the title, the author, when you started, when you finished, and what you thought. Books you are reading now come first, then books you have not started, then finished books, newest first.
+
+Shared Notes
+Here you and another person can send notes back and forth, and add to each other's notes. The notes travel by email, and they are locked, so only the two of you can read them. Nothing else in your diary is ever shared.
+First connect, once for each person. Choose Connect with a person, and send the email that opens. The other person copies that email, chooses Bring in an email in their Keeper Keyring, and sends you an email back. Copy that one, and choose Bring in an email. Now you are connected.
+To write to them, choose New shared note. To share a note you already have, choose it in the Notes tab, then choose Share this note. That sends a copy, and your own note stays as it is.
+When a note comes to you by email, copy the whole email, and choose Bring in an email. Read the note, type under Add to the note, and choose Send by email. Each part says who wrote it and when. If you both add at the same time, both parts are kept.
+Send by email opens your email program with the locked note in it, and you send it from there. The locked note is also copied, so you can paste it into an email yourself if no email program opens.
+You can change or take away your own words with Change my words, but not the other person's. They see the change when they bring in your next email.
+A diary on your phone and a diary on your computer count as two people. You can connect them with each other too.
+Under People, each person has a check number. If you call each other and the numbers are the same, nobody changed the emails on the way.
 
 Your password
 Your diary is locked with your password. The words are scrambled on this computer, so nobody can read them without it. If you forget the password, choose I forgot my password, and type your recovery code. Without the password or the code, nobody can open the diary, not even the people who made it. Keep the code in a safe place.
@@ -459,6 +471,15 @@ class NotesPage(RecordPage):
         self.view, scroll = text_area("Note")
         field(self.grid, 0, "Na_me of the note", self.first)
         field(self.grid, 1, "No_te", scroll)
+        self.grid.attach(row_of(button("S_hare this note", self.share)), 1, 2, 1, 1)
+
+    def share(self):
+        self.commit()
+        self.fill_list()
+        if self.current is None or not self.current["text"].strip():
+            self.win.say("Choose or write a note first.")
+            return
+        self.win.shared.share(self.current["name"], self.current["text"])
 
     def clear(self):
         self.first.set_text("")
@@ -820,6 +841,347 @@ class LibraryPage(Gtk.Box):
             self.win.say("No page is chosen.")
 
 
+class SharedPage(Gtk.Box):
+    """Notes that two people write together. They travel by email, locked (shared_notes.py)."""
+    MAX_LINK = 30000        # a longer note is pasted into the email instead
+
+    def __init__(self, win):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=12)
+        self.win = win
+        self.notes = None       # sharing.Shared, while the diary is open
+        self.current = None
+        self.filling = False
+        self.new_button = button("Ne_w shared note", self.new)
+        self.pack_start(row_of(self.new_button, button("_Bring in an email", self.bring_in),
+                               button("_Connect with a person", self.connect_person), button("_People", self.show_people)), False, False, 0)
+        self.list = name_it(Gtk.ListBox(activate_on_single_click=False), "Shared Notes")
+        empty = Gtk.Label(label="No shared notes yet", margin=12)
+        empty.show()
+        self.list.set_placeholder(empty)
+        self.list.connect("row-selected", self.on_select)
+        self.list.connect("row-activated", lambda *_: self.view.grab_focus())
+        left = Gtk.ScrolledWindow(width_request=260, vexpand=True, shadow_type=Gtk.ShadowType.IN)
+        left.add(self.list)
+        self.view, view_scroll = text_area("The note")
+        self.view.set_editable(False)
+        self.adding, add_scroll = text_area("Add to the note")
+        grid = Gtk.Grid(row_spacing=8, column_spacing=10)
+        field(grid, 0, "_Read the note", view_scroll)
+        field(grid, 1, "_Add to the note", add_scroll)
+        self.tools = row_of(button("_Send by email", self.send), button("Change _my words", self.change), button("Delete n_ote", self.delete))
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        right.pack_start(grid, True, True, 0)
+        right.pack_start(self.tools, False, False, 0)
+        body = Gtk.Box(spacing=12)
+        body.pack_start(left, False, False, 0)
+        body.pack_start(right, True, True, 0)
+        self.pack_start(body, True, True, 0)
+
+    # -- With the window: opening, locking and saving --
+
+    def load(self):
+        self.notes = sharing.Shared(self.win.diary.data)
+        self.show_note(None)
+
+    def forget(self):
+        self.notes = None
+        self.show_note(None)
+
+    def commit(self):
+        """Keeps words that were typed but not sent yet."""
+        if self.current is not None and self.notes and self.current["draft"] != get_text(self.adding):
+            self.current["draft"] = get_text(self.adding)
+            self.win.save()
+        return False
+
+    def fill_list(self):
+        self.filling = True
+        for r in self.list.get_children():
+            self.list.remove(r)
+        for n in reversed(self.notes.notes if self.notes else []):
+            title = self.notes.title(n)
+            row = Gtk.ListBoxRow()
+            row.add(Gtk.Label(label=title, xalign=0, margin=8, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=28))
+            row.note = n
+            name_it(row, title)
+            self.list.add(row)
+            if n is self.current:
+                self.list.select_row(row)
+        self.list.show_all()
+        self.filling = False
+
+    def show_note(self, note):
+        self.current = note
+        b = self.view.get_buffer()
+        b.set_text(self.notes.read(note) if note else "")
+        b.place_cursor(b.get_start_iter())
+        self.adding.get_buffer().set_text(note["draft"] if note else "")
+        for w in (self.adding, self.tools):
+            w.set_sensitive(note is not None)
+        self.fill_list()
+
+    def on_select(self, _list, row):
+        if self.filling or row is None or row.note is self.current:
+            return
+        self.commit()
+        self.current = row.note
+        b = self.view.get_buffer()
+        b.set_text(self.notes.read(row.note))
+        b.place_cursor(b.get_start_iter())
+        self.adding.get_buffer().set_text(row.note["draft"])
+        for w in (self.adding, self.tools):
+            w.set_sensitive(True)
+        if row.note["new"]:         # it has been opened now
+            row.note["new"] = False
+            self.win.save()
+            title = self.notes.title(row.note)
+            row.get_child().set_text(title)
+            name_it(row, title)
+
+    def enter(self):
+        row = self.list.get_selected_row() or self.list.get_row_at_index(0)
+        (row or self.new_button).grab_focus()
+        n = len(self.notes.notes)
+        if not n:
+            return "No shared notes yet." if self.notes.people else \
+                "No shared notes yet. First choose Connect with a person. F1 tells you how it works."
+        new = sum(1 for x in self.notes.notes if x["new"])
+        return "%d note%s, %d new." % (n, "" if n == 1 else "s", new)
+
+    # -- Asking --
+
+    def form(self, title, yes, *fields):
+        """A small window with (label, widget) lines. True when the person says yes."""
+        d = self.win.dialog(title=title, modal=True, default_width=560)
+        d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button(yes, Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.OK)
+        grid = Gtk.Grid(row_spacing=8, column_spacing=10, border_width=16)
+        for i, (label, w) in enumerate(fields):
+            field(grid, i, label, w)
+            if isinstance(w, Gtk.Entry):
+                w.set_activates_default(True)
+        d.get_content_area().pack_start(grid, True, True, 0)
+        d.show_all()
+        answer = d.run()
+        for _label, w in fields:
+            grid.remove(w)          # so its words can still be read
+        d.destroy()
+        return answer == Gtk.ResponseType.OK and self.notes is not None
+
+    def my_name(self):
+        """True when the other person can be told who I am."""
+        while not self.notes.me:
+            name = Gtk.Entry(max_length=80)
+            if not self.form("Your name", "_Go on", ("Your _name, as the other person will see it", name)):
+                return False
+            if name.get_text().strip():
+                self.notes.start(name.get_text())
+                self.win.save()
+        return True
+
+    def choose_person(self, title, yes):
+        if not self.notes.people:
+            self.win.message("You are not connected with anybody yet. Choose Connect with a person first.")
+            return None
+        if len(self.notes.people) == 1:
+            return self.notes.people[0]
+        who = combo([p["name"] + (", " + p["email"] if p["email"] else "") for p in self.notes.people])
+        return self.notes.people[who.get_active()] if self.form(title, yes, ("_Person", who)) else None
+
+    # -- Email --
+
+    def mail(self, email, kind, locked, done):
+        """Opens the email program. The locked words are copied too, in case it does not open."""
+        clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        subject, words = sharing.email_words(kind, self.notes.me["name"])
+        body = words + "\n\n" + locked + "\n"
+        clip.set_text(body, -1)
+        clip.store()
+        link = sharing.mailto(email, subject, body)
+        paste = len(link) > self.MAX_LINK
+        if paste:
+            link = sharing.mailto(email, subject, "")
+        to = email or "the other person"
+        try:
+            Gtk.show_uri_on_window(self.win, link, Gdk.CURRENT_TIME)
+        except GLib.Error:
+            self.win.message("%s No email program could be opened. The locked message is copied. Paste it into an email to %s." % (done, to))
+            return
+        if paste:
+            self.win.message("%s It is too long to put in the email by itself, so it is copied. Paste it into the email that opens, then send it to %s." % (done, to))
+        else:
+            self.win.say("%s Your email program is opening. Send it from there. If it does not open, paste it into an email to %s. It is copied." % (done, to))
+
+    def connect_person(self):
+        if not self.my_name():
+            return
+        email = Gtk.Entry(input_purpose=Gtk.InputPurpose.EMAIL)
+        if self.form("Connect with a person", "_Make the email", ("Their _email address", email)):
+            self.mail(email.get_text(), "hello", self.notes.hello(), "When they answer, copy their email and choose Bring in an email.")
+
+    def bring_in(self):
+        self.commit()
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).request_text(lambda _c, text: self.bring_in_text(text))
+
+    def bring_in_text(self, text):
+        """What was copied, if it is an email from somebody else. If not, a place to paste it."""
+        if self.notes is None:
+            return
+        if not (sharing.has_message(text) and self.take(text, quiet=True)):
+            view, scroll = text_area("Paste the whole email here")
+            scroll.set_size_request(500, 220)
+            if self.form("Bring in an email", "_Bring it in", ("_Paste the whole email here", scroll)):
+                self.take(get_text(view))
+
+    def take(self, text, quiet=False):
+        """True when there was something in it from somebody else."""
+        try:
+            messages = sharing.find_messages(text)
+            theirs = [m for m in messages if not self.notes.me or m["from"] != self.notes.me["id"]]
+            if not theirs:
+                if not quiet:
+                    self.win.message("That is an email you made yourself. Copy the one the other person sent you.")
+                return False
+            for m in theirs:
+                if m["t"] == "hello":
+                    self.meet(m)
+            if self.notes is None or not any(m["t"] == "note" for m in theirs):
+                return True
+            if not self.notes.me:
+                raise sharing.Problem("You are not connected with this person yet. Choose Connect with a person first.")
+            note, fresh = None, 0
+            for m in theirs:
+                if m["t"] == "note":
+                    note, n = self.notes.bring_in(m)
+                    fresh += n
+            self.win.save()
+            # Choosing it in the list is what opens it, so it is not new any more.
+            note["new"] = False
+            self.win.save()
+            self.show_note(note)
+            self.view.grab_focus()
+            self.win.say("%s: %s" % (self.notes.title(note), "%d new part%s." % (fresh, "" if fresh == 1 else "s") if fresh
+                                     else "nothing new. You already had all of it."))
+        except sharing.Problem as e:
+            self.win.message(str(e))
+        return True
+
+    def meet(self, m):
+        known = self.notes.person(m["from"])
+        if known:
+            self.win.say("You are already connected with %s." % known["name"])
+            return
+        if not self.win.ask("%s wants to share notes with you. Connect with %s?" % (m["name"], m["name"]), "_Connect", "_Not now") \
+                or self.notes is None or not self.my_name():
+            return
+        email = Gtk.Entry(input_purpose=Gtk.InputPurpose.EMAIL)
+        if not self.form("Email address of %s" % m["name"], "_Save", ("Their _email address", email)):
+            return
+        p = self.notes.connect(m, email.get_text())
+        self.win.save()
+        if m.get("re") == self.notes.me["id"]:
+            self.new_button.grab_focus()
+            self.win.say("You are connected with %s. Now you can share notes." % p["name"])
+        else:
+            self.mail(p["email"], "hello", self.notes.hello(p["id"]), "%s is added. Now send your answer, so that they can add you." % p["name"])
+
+    def show_people(self):
+        p = self.choose_person("People", "_Open")
+        if not p:
+            return
+        email = Gtk.Entry(text=p["email"])
+        number = Gtk.Entry(text=self.notes.check_number(p), editable=False)
+        what = combo(("Keep them", "Send my connection email again", "Remove them, and the notes you share"))
+        if not self.form(p["name"], "_Save", ("Their _email address", email), ("Check _number, the same for both of you", number), ("_What to do", what)):
+            return
+        p["email"] = email.get_text().strip()
+        self.win.save()
+        if what.get_active() == 1:
+            self.mail(p["email"], "hello", self.notes.hello(p["id"]), "")
+        elif what.get_active() == 2:
+            if self.win.ask("Remove %s and all the notes you share with them from this diary? They keep their own copies." % p["name"], "_Remove", "_Keep") and self.notes:
+                self.commit()
+                self.notes.disconnect(p)
+                self.win.save()
+                self.show_note(None)
+                self.win.say("Removed %s." % p["name"])
+        else:
+            self.win.say("Saved %s." % p["name"])
+
+    # -- Writing --
+
+    def share(self, name, text):
+        """From the Notes tab: sends a copy."""
+        p = self.choose_person("Share this note", "_Share it")
+        if p:
+            self.finish_new(p, name, text)
+
+    def finish_new(self, p, name, text):
+        note = self.notes.new_note(p["id"], name, text)
+        self.win.save()
+        self.win.book.set_current_page(self.win.book.page_num(self))
+        self.show_note(note)
+        self.view.grab_focus()
+        self.send()
+
+    def new(self):
+        self.commit()
+        p = self.choose_person("New shared note", "_Write it")
+        if not p:
+            return
+        name = Gtk.Entry(max_length=80)
+        view, scroll = text_area("Note")
+        scroll.set_size_request(500, 220)
+        if not self.form("New shared note with %s" % p["name"], "_Send by email", ("Na_me of the note", name), ("No_te", scroll)):
+            return
+        if get_text(view).strip():
+            self.finish_new(p, name.get_text(), get_text(view))
+        else:
+            self.win.say("Nothing was written, so nothing was sent.")
+
+    def send(self):
+        note = self.current
+        them = self.notes.person(note["with"])
+        self.notes.add(note, get_text(self.adding))
+        note["draft"] = ""
+        locked = self.notes.pack(note)
+        note["sent"] = True
+        self.win.save()
+        self.show_note(note)
+        self.mail(them["email"], "note", locked, "The note is locked and ready.")
+
+    def change(self):
+        self.commit()
+        mine = self.notes.my_parts(self.current)
+        if not mine:
+            self.win.say("You have not written in this note yet.")
+            return
+        part = mine[-1]
+        if len(mine) > 1:
+            which = combo([" ".join(p["text"].split())[:60] for p in mine], len(mine) - 1)
+            if not self.form("Change my words", "_Change", ("_Which words", which)):
+                return
+            part = mine[which.get_active()]
+        view, scroll = text_area("My words")
+        view.get_buffer().set_text(part["text"])
+        scroll.set_size_request(500, 220)
+        if self.form("Change my words", "_Save", ("My _words. Empty takes them away", scroll)):
+            self.notes.change(self.current, part, get_text(view))
+            self.win.save()
+            self.show_note(self.current)
+            self.win.say("Saved. Choose Send by email, so that %s gets the change." % self.notes.name_of(self.current["with"]))
+
+    def delete(self):
+        name = self.current["name"]
+        if self.win.ask("Delete %s from this diary? The other person keeps their copy." % name, "_Delete it", "_Keep it") and self.notes:
+            self.notes.delete(self.current)
+            self.win.save()
+            self.show_note(None)
+            self.new_button.grab_focus()
+            self.win.say("Deleted %s." % name)
+
+
 # ---- The window ----
 
 class DiaryWindow(Gtk.ApplicationWindow):
@@ -1096,14 +1458,15 @@ window, dialog { font-size: %d%%; }
 
     def build_main(self):
         self.book = Gtk.Notebook()
-        self.record_pages = (NotesPage(self), ContactsPage(self), BirthdaysPage(self), BooksPage(self))
+        self.record_pages = (NotesPage(self), ContactsPage(self), BirthdaysPage(self), BooksPage(self), SharedPage(self))
         self.library = LibraryPage(self)
-        notes, contacts, birthdays, books = self.record_pages
+        notes, contacts, birthdays, books, self.shared = self.record_pages
         # Each tab, and where the keyboard goes when Alt and its number open it.
         pages = (("Diary", self.build_day(), self.writing.grab_focus), ("Notes", notes, notes.first.grab_focus),
                  ("Contacts", contacts, contacts.first.grab_focus), ("Birthdays", birthdays, birthdays.first.grab_focus),
                  ("Settings", self.build_settings(), self.s_welcome.grab_focus),
-                 ("Library", self.library, self.library.enter), ("Reading Log", books, books.first.grab_focus))
+                 ("Library", self.library, self.library.enter), ("Reading Log", books, books.first.grab_focus),
+                 ("Shared Notes", self.shared, self.shared.enter))
         self.enter_tab = [enter for _name, _page, enter in pages]
         for name, page, _enter in pages:
             self.book.append_page(page, Gtk.Label(label=name))
@@ -1372,7 +1735,7 @@ window, dialog { font-size: %d%%; }
             return True
         if self.diary.data is None or self.stack.get_visible_child_name() != "main":
             return False
-        if alt and len(key) == 1 and key in "1234567":
+        if alt and len(key) == 1 and key in "12345678":
             page = int(key) - 1
             self.book.set_current_page(page)
             more = self.enter_tab[page]()

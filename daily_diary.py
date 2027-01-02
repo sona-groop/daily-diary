@@ -40,13 +40,14 @@ Alt 5: Settings
 Alt 6: Library
 Alt 7: Reading Log
 Alt 8: Shared Notes
+Alt 9: Passwords
 
 Keys in the diary
 Alt Page Down: next day
 Alt Page Up: previous day
 Control T: today
 Control G: go to a date
-Control F: find words in the pages you have written
+Control F: find words in the pages you have written. In the Passwords tab, find a password
 F2: hear the date, the quote and any birthdays
 
 Keys everywhere
@@ -71,6 +72,16 @@ Send by email opens your email program with the locked note in it, and you send 
 You can change or take away your own words with Change my words, but not the other person's. They see the change when they bring in your next email.
 A diary on your phone and a diary on your computer count as two people. You can connect them with each other too.
 Under People, each person has a check number. If you call each other and the numbers are the same, nobody changed the emails on the way.
+
+Passwords
+Keep your passwords for everything here. For each one, write what it is for, your user name or email, the password, the website, and any notes. They are locked in the diary file with everything else, and they are never sent anywhere.
+The password is hidden. Choose Show the password to see it, or to read it letter by letter with a screen reader. It hides again when you go to another one.
+Copy password copies it, so you can paste it where you sign in. After two minutes, or when you close Keeper Keyring, it is taken off the clipboard again. If your computer has a program that remembers everything you copy, that program may still keep it.
+Make a strong password puts a new one in the password field. Save it here, and change it on the website too.
+When you change a password, the earlier one is kept. Older passwords shows up to ten of them.
+To find one, type part of its name under Find, and press Enter.
+Anyone who knows your diary password or your recovery code can read all of these, so choose a long diary password. Twelve or more letters and numbers is good. If yours is short, this tab tells you, and Change my diary password is right here.
+Save a backup copy puts a locked copy of your whole diary where you choose, such as a USB stick. If the computer breaks, these passwords are not lost. Make a new copy now and then. To use it on a new computer, choose I have a backup copy on the first page, and type the password the diary had when you made the copy.
 
 Your password
 Your diary is locked with your password. The words are scrambled on this computer, so nobody can read them without it. If you forget the password, choose I forgot my password, and type your recovery code. Without the password or the code, nobody can open the diary, not even the people who made it. Keep the code in a safe place.
@@ -331,7 +342,7 @@ class RecordPage(Gtk.Box):
         self.list.set_placeholder(self.placeholder())
         scroll = Gtk.ScrolledWindow(width_request=260, vexpand=True, shadow_type=Gtk.ShadowType.IN)
         scroll.add(self.list)
-        self.pack_start(scroll, False, False, 0)
+        self.pack_start(self.beside(scroll), False, False, 0)
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.grid = Gtk.Grid(row_spacing=8, column_spacing=10)
         self.build()
@@ -345,6 +356,14 @@ class RecordPage(Gtk.Box):
         l = Gtk.Label(label="No %s yet" % self.key, margin=12)
         l.show()
         return l
+
+    def beside(self, scroll):
+        """What stands on the left: the list, and anything that belongs with it."""
+        return scroll
+
+    def wanted(self, r):
+        """False for records that are not in the list now."""
+        return True
 
     @property
     def records(self):
@@ -371,7 +390,7 @@ class RecordPage(Gtk.Box):
         self.filling = True
         for r in self.list.get_children():
             self.list.remove(r)
-        for rec in sorted(self.records, key=self.order):
+        for rec in sorted(filter(self.wanted, self.records), key=self.order):
             row = Gtk.ListBoxRow()
             row.add(Gtk.Label(label=self.title(rec), xalign=0, margin=8, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=28))
             row.rec = rec
@@ -716,6 +735,166 @@ class BooksPage(RecordPage):
             n = self.win.diary.books_finished_in(year)
             return " That is %d book%s finished in %d." % (n, "" if n == 1 else "s", year)
         return ""
+
+
+class PasswordsPage(RecordPage):
+    """Passwords for everything. They are hidden until asked for, and never spoken or put in the status line."""
+    kind, one, key, need = "Passwords", "password", "passwords", "Type what it is for first."
+    COPIED_SECONDS = int(os.environ.get("DAILY_DIARY_COPIED_SECONDS") or 120)     # only the tests change this
+    copied = None           # the password on the clipboard, and the timer that takes it off
+    timer = 0
+
+    def beside(self, scroll):
+        self.words = Gtk.Entry()
+        label = Gtk.Label.new_with_mnemonic("_Find")
+        label.set_mnemonic_widget(self.words)
+        self.words.connect("changed", lambda *_: self.win.diary.data is not None and self.fill_list())
+        self.words.connect("activate", lambda *_: self.go_to_list())
+        line = Gtk.Box(spacing=8)
+        line.pack_start(label, False, False, 0)
+        line.pack_start(self.words, True, True, 0)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.pack_start(line, False, False, 0)
+        box.pack_start(scroll, True, True, 0)
+        return box
+
+    def placeholder(self):
+        l = Gtk.Label(label="No passwords here", margin=12)
+        l.show()
+        return l
+
+    def build(self):
+        self.first, self.user, self.site = Gtk.Entry(), Gtk.Entry(), Gtk.Entry()
+        self.secret = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD)
+        self.see = Gtk.CheckButton.new_with_mnemonic("S_how the password")
+        self.see.connect("toggled", lambda c: self.secret.set_visibility(c.get_active()))
+        field(self.grid, 0, "Wh_at it is for", self.first)
+        field(self.grid, 1, "_User name or email", self.user)
+        field(self.grid, 2, "_Password", self.secret)
+        self.grid.attach(self.see, 1, 3, 1, 1)
+        self.grid.attach(row_of(button("_Copy password", lambda: self.copy(self.secret.get_text())),
+                                button("Copy use_r name", self.copy_user)), 1, 4, 1, 1)
+        self.grid.attach(row_of(button("_Make a strong password", self.make),
+                                button("_Older passwords", self.older)), 1, 5, 1, 1)
+        field(self.grid, 6, "We_bsite", self.site)
+        self.view, scroll = text_area("Notes about this password")
+        field(self.grid, 7, "No_tes", scroll)
+        self.grid.attach(row_of(button("Chan_ge my diary password", lambda: self.win.change_password()),
+                                button("Sa_ve a backup copy", lambda: self.win.backup())), 1, 8, 1, 1)
+
+    def title(self, r):
+        return r["name"] + (", " + r["user"] if r["user"] else "")
+
+    def order(self, r):
+        return (r["name"].lower(), r["user"].lower())
+
+    def wanted(self, r):
+        hay = " ".join((r["name"], r["user"], r["site"], r["about"])).lower()
+        return all(w in hay for w in self.words.get_text().lower().split())
+
+    def clear(self):
+        self.see.set_active(False)
+        for e in (self.first, self.user, self.secret, self.site):
+            e.set_text("")
+        self.view.get_buffer().set_text("")
+
+    def show_record(self, r):
+        self.see.set_active(False)
+        self.first.set_text(r["name"])
+        self.user.set_text(r["user"])
+        self.secret.set_text(r["password"])
+        self.site.set_text(r["site"])
+        self.view.get_buffer().set_text(r["about"])
+
+    def read(self):
+        name = " ".join(self.first.get_text().split())
+        secret = self.secret.get_text()
+        return {"name": name, "user": self.user.get_text().strip(), "password": secret, "site": self.site.get_text().strip(),
+                "about": get_text(self.view), "old": core.older_passwords(self.current, secret)} if name else None
+
+    def forget(self):
+        self.words.set_text("")
+        super().forget()
+
+    def new(self):
+        self.words.set_text("")
+        super().new()
+
+    def enter(self):
+        """Where the keyboard goes when the tab opens."""
+        n = len(self.records)
+        (self.words if n else self.first).grab_focus()
+        words = "%d password%s. Type to find one, then press Enter." % (n, "" if n == 1 else "s") if n else \
+            "No passwords yet. Type what the first one is for."
+        if self.win.diary.short:
+            words += " Your diary password is short. To keep these safe, choose Change my diary password, and use %d or more letters and numbers." % core.SAFE_LENGTH
+        return words
+
+    def find(self):
+        self.words.grab_focus()
+        self.win.say("Type to find a password, then press Enter.")
+
+    def go_to_list(self):
+        rows = self.list.get_children()
+        self.win.say("%d password%s found." % (len(rows), "" if len(rows) == 1 else "s"))
+        if rows:
+            self.list.select_row(rows[0])
+            rows[0].grab_focus()
+
+    def make(self):
+        had = self.secret.get_text()
+        self.secret.set_text(core.strong_password())
+        self.win.say("A new strong password is in the password field. Save it here, and change it on the website too."
+                     + (" The earlier one will be in Older passwords." if had and self.current else ""))
+
+    def copy_user(self):
+        user = self.user.get_text().strip()
+        if user:
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(user, -1)
+        self.win.say("User name copied." if user else "There is no user name to copy.")
+
+    def copy(self, secret):
+        if not secret:
+            self.win.say("There is no password to copy.")
+            return
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(secret, -1)
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.copied = secret
+        self.timer = GLib.timeout_add_seconds(self.COPIED_SECONDS, self.uncopy)
+        self.win.say("Password copied. You can paste it for two minutes.")
+
+    def uncopy(self):
+        """Takes the password off the clipboard, unless something else was copied since."""
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        secret, self.copied = self.copied, None
+        clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        if secret and clip.wait_for_text() == secret:
+            clip.set_text("", -1)
+        return False
+
+    def older(self):
+        old = core.older_passwords(self.current, self.secret.get_text())
+        if not old:
+            self.win.say("There are no older passwords for this one.")
+            return
+        d = self.win.dialog(title="Older passwords", modal=True)
+        d.add_button("C_lose", Gtk.ResponseType.CLOSE)
+        which = combo(["Used until " + BooksPage.date_words(o["until"]) + (", number %d" % (i + 1) if len(old) > 1 else "")
+                       for i, o in enumerate(old)])
+        shown = Gtk.Entry(text=old[0]["password"], editable=False, width_chars=30)
+        which.connect("changed", lambda c: shown.set_text(old[c.get_active()]["password"]))
+        grid = Gtk.Grid(row_spacing=8, column_spacing=10, border_width=16)
+        field(grid, 0, "_Which one, newest first", which)
+        field(grid, 1, "_Password", shown)
+        grid.attach(button("_Copy password", lambda: self.copy(shown.get_text())), 1, 2, 1, 1)
+        d.get_content_area().add(grid)
+        d.show_all()
+        which.grab_focus()
+        d.run()
+        d.destroy()
 
 
 class LibraryPage(Gtk.Box):
@@ -1287,7 +1466,8 @@ window, dialog { font-size: %d%%; }
         words.set_text("Your diary will have a page for every day for four years, from January 1, 2027 to December 31, 2030. "
                        "First choose a password to lock it, with 4 or more letters or numbers. A longer one is safer.")
         name_it(self.new1, "Choose a password", "Welcome to Keeper Keyring. " + words.get_text())
-        return self.door("Make your diary", words, grid, show, button("_Make my diary", self.create))
+        return self.door("Make your diary", words, grid, show, button("_Make my diary", self.create),
+                         button("I have a _backup copy", self.restore))
 
     def new_password(self, one, two):
         """The password, or None after saying what is wrong."""
@@ -1457,16 +1637,17 @@ window, dialog { font-size: %d%%; }
     # -- The tabs --
 
     def build_main(self):
-        self.book = Gtk.Notebook()
-        self.record_pages = (NotesPage(self), ContactsPage(self), BirthdaysPage(self), BooksPage(self), SharedPage(self))
+        self.book = Gtk.Notebook(scrollable=True)       # nine tabs in big letters are wider than some screens
+        self.record_pages = (NotesPage(self), ContactsPage(self), BirthdaysPage(self), BooksPage(self), SharedPage(self),
+                             PasswordsPage(self))
         self.library = LibraryPage(self)
-        notes, contacts, birthdays, books, self.shared = self.record_pages
+        notes, contacts, birthdays, books, self.shared, self.passwords = self.record_pages
         # Each tab, and where the keyboard goes when Alt and its number open it.
         pages = (("Diary", self.build_day(), self.writing.grab_focus), ("Notes", notes, notes.first.grab_focus),
                  ("Contacts", contacts, contacts.first.grab_focus), ("Birthdays", birthdays, birthdays.first.grab_focus),
                  ("Settings", self.build_settings(), self.s_welcome.grab_focus),
                  ("Library", self.library, self.library.enter), ("Reading Log", books, books.first.grab_focus),
-                 ("Shared Notes", self.shared, self.shared.enter))
+                 ("Shared Notes", self.shared, self.shared.enter), ("Passwords", self.passwords, self.passwords.enter))
         self.enter_tab = [enter for _name, _page, enter in pages]
         for name, page, _enter in pages:
             self.book.append_page(page, Gtk.Label(label=name))
@@ -1563,6 +1744,9 @@ window, dialog { font-size: %d%%; }
             self.say("Your diary goes from %s to %s. This is %s." % tuple(core.long_date(x) for x in (first, last, self.day)))
 
     def find(self):
+        if self.book.get_nth_page(self.book.get_current_page()) is self.passwords:
+            self.passwords.find()
+            return
         self.book.set_current_page(self.book.page_num(self.library))
         self.library.words.grab_focus()
         self.say("Library. Type the words to find, then press Enter.")
@@ -1586,7 +1770,8 @@ window, dialog { font-size: %d%%; }
         field(grid, 4, "Whose _Talking Calendar gets the birthdays", self.s_person)
         self.s_range = readable()
         for w in (self.s_welcome, self.s_reminder, grid,
-                  row_of(button("Show me the reminder _now", self.try_reminder), button("Change my _password", self.change_password)),
+                  row_of(button("Show me the reminder _now", self.try_reminder), button("Change my _password", self.change_password),
+                         button("Save a _backup copy", self.backup)),
                   self.s_range, row_of(button("_Add four more years", self.more_years), button("H_elp", self.help))):
             box.pack_start(w, False, False, 0)
         for w in (self.s_welcome, self.s_reminder):
@@ -1645,6 +1830,47 @@ window, dialog { font-size: %d%%; }
     def change_password(self):
         if self.password_dialog("Change my password"):
             self.say("Your new password is saved. Your recovery code stays the same.")
+
+    def backup(self):
+        d = self.dialog(kind=Gtk.FileChooserDialog, title="Save a backup copy", modal=True, action=Gtk.FileChooserAction.SAVE)
+        d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("_Save", Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.OK)
+        d.set_do_overwrite_confirmation(True)
+        d.set_current_folder(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or os.path.expanduser("~"))
+        d.set_current_name("Keeper-Keyring-backup-%s.json" % datetime.date.today().isoformat())
+        answer, path = d.run(), d.get_filename()
+        d.destroy()
+        if answer != Gtk.ResponseType.OK or not path or self.diary.data is None:
+            return
+        self.commit_all()
+        try:
+            self.diary.backup_to(path)
+        except OSError as e:
+            self.message("The backup copy could not be saved: %s" % e)
+            return
+        self.say("Backup copy saved. It is locked with your diary password. Its name is %s." % os.path.basename(path))
+
+    def restore(self):
+        d = self.dialog(kind=Gtk.FileChooserDialog, title="Choose your backup copy", modal=True, action=Gtk.FileChooserAction.OPEN)
+        d.set_current_folder(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or os.path.expanduser("~"))
+        d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("_Open", Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.OK)
+        answer, path = d.run(), d.get_filename()
+        d.destroy()
+        if answer != Gtk.ResponseType.OK or not path:
+            return
+        try:
+            self.diary.restore_from(path)
+        except core.DamagedDiary:
+            self.message("That file is not a Keeper Keyring backup copy.")
+            return
+        except OSError as e:
+            self.message("The backup copy could not be brought in: %s" % e)
+            return
+        self.go_to_door()
+        self.say("Your backup copy is here. Type the password it had.")
 
     def more_years(self):
         if self.ask("Add four more years of pages to your diary?", "_Add them", "_Not now"):
@@ -1735,7 +1961,7 @@ window, dialog { font-size: %d%%; }
             return True
         if self.diary.data is None or self.stack.get_visible_child_name() != "main":
             return False
-        if alt and len(key) == 1 and key in "12345678":
+        if alt and len(key) == 1 and key in "123456789":
             page = int(key) - 1
             self.book.set_current_page(page)
             more = self.enter_tab[page]()
@@ -1765,6 +1991,7 @@ window, dialog { font-size: %d%%; }
 
     def on_close(self, *_):
         self.commit_all()
+        self.passwords.uncopy()
         return False
 
 

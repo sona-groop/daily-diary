@@ -99,8 +99,28 @@
       saveSettings();
       showCode(code);
     });
-    show("Make your diary", [el("p", {}, "Your diary has a page for every day for four years, from January 1, 2027 to December 31, 2030. First choose a password to lock it. A longer one is safer."), f.form]);
+    show("Make your diary", [el("p", {}, "Your diary has a page for every day for four years, from January 1, 2027 to December 31, 2030. First choose a password to lock it. A longer one is safer."), f.form,
+      N.restore ? button("I have a backup copy", () => { const r = N.restore(); if (r !== "wait") window.appRestore(r); }) : null]);
   }
+  // A phone answers later, by calling these.
+  window.appRestore = text => {
+    if (!text || diary.exists()) return;
+    try {
+      if (!diary.restore(text)) return say("That file is not a Keeper Keyring backup copy.");
+      lockedPage("Your backup copy is here. Type the password it had.");
+    } catch (e) { say("The backup copy could not be brought in. " + e.message); }
+  };
+  window.appBackup = r => {
+    if (r === "done") say("Backup copy saved. It is locked with your diary password.");
+    else if (r === "error") say("The backup copy could not be saved.");
+  };
+  async function backup() {
+    flush();
+    if (!await saveDiary()) return;
+    const r = N.backup("Keeper-Keyring-backup-" + C.today() + ".json");
+    if (r !== "wait") window.appBackup(r);
+  }
+  const backupButton = () => N.backup ? button("Save a backup copy", backup) : null;
   function showCode(code) {
     backTo = null;
     show("Your recovery code", [
@@ -194,7 +214,7 @@
 
   // ---- The tabs ----
   const TABS = [["Diary", dayPage], ["Notes", () => listPage(NOTES)], ["Contacts", () => listPage(CONTACTS)], ["Birthdays", () => listPage(BIRTHDAYS)],
-    ["Settings", settingsPage], ["Library", () => libraryPage()], ["Reading Log", () => listPage(BOOKS)], ["Shared Notes", sharedPage]];
+    ["Settings", settingsPage], ["Library", () => libraryPage()], ["Reading Log", () => listPage(BOOKS)], ["Shared Notes", sharedPage], ["Passwords", () => listPage(PASSWORDS)]];
   let tab = 0;
   function openTab(n) {
     tab = n;
@@ -253,7 +273,7 @@
   }
 
   // ---- The Library ----
-  function findPage() { openTab(5); const i = $("words"); i.focus(); }
+  function findPage() { if (tab === 8 && diary.data.passwords.length) openTab(8); else openTab(5); const i = $("words"); i.focus(); }
   function libraryPage(shelf) {
     if (leave) { const f = leave; leave = null; f(); }
     const all = diary.find(), months = [...new Set(all.map(p => p.day.slice(0, 7)))];
@@ -361,14 +381,80 @@
       return " That is " + count(n, "book") + " finished in " + y + ".";
     }
   };
+  // Passwords are hidden until asked for, and never put in the status line.
+  const COPIED_MS = 120000;
+  let copied = null;
+  function copySecret(secret) {
+    if (!secret) return say("There is no password to copy.");
+    const put = N.copySecret ? N.copySecret(secret) : N.copyText ? N.copyText(secret) : copy(secret);
+    if (!put) return say("The password could not be copied.");
+    copied = { secret, until: Date.now() + COPIED_MS };
+    say("Password copied. You can paste it for two minutes.");
+  }
+  // Takes the password off the clipboard, unless something else was copied since. A phone only allows this while the app is open in front.
+  function uncopy(now) {
+    if (!copied || !N.clipboard || !(now || Date.now() >= copied.until)) return;
+    const there = N.clipboard();
+    if (there === copied.secret) N.copyText("");
+    if (there) copied = null;
+  }
+  const PASSWORDS = {
+    tab: 8, key: "passwords", one: "password", need: "Type what it is for first.",
+    title: r => r.name + (r.user ? ", " + r.user : ""),
+    order: (a, b) => byName(a, b) || a.user.toLowerCase().localeCompare(b.user.toLowerCase()),
+    hay: r => [r.name, r.user, r.site, r.about].join(" ").toLowerCase(),
+    form(r, isNew, page) {
+      const plain = { autocapitalize: "off", autocomplete: "off", spellcheck: false };
+      const name = text(r.name), user = text(r.user, plain), site = text(r.site, { inputMode: "url", ...plain }), about = area(r.about);
+      const secret = secretField("Password"), see = check("Show the password", false);
+      secret.input.value = r.password || "";
+      see.box.onchange = () => { secret.input.type = see.box.checked ? "text" : "password"; };
+      const older = () => C.olderPasswords(page.now(), secret.input.value);
+      const make = () => {
+        const had = secret.input.value;
+        secret.input.value = C.strongPassword();
+        say("A new strong password is in the password field. Save it here, and change it on the website too." + (had && page.now() ? " The earlier one will be in Older passwords." : ""));
+      };
+      const copyUser = () => {
+        const u = user.value.trim();
+        if (!u) return say("There is no user name to copy.");
+        say((N.copyText ? N.copyText(u) : copy(u)) ? "User name copied." : "The user name could not be copied.");
+      };
+      return { parts: [field("What it is for", name), field("User name or email", user), secret.label, see.label,
+        el("div", { className: "row" }, button("Copy password", () => copySecret(secret.input.value)), button("Copy user name", copyUser)),
+        el("div", { className: "row" }, button("Make a strong password", make), button("Older passwords", () => older().length ? olderPage(page) : say("There are no older passwords for this one."))),
+        field("Website", site), field("Notes", about)],
+        read: () => tidy(name.value) ? { name: tidy(name.value), user: user.value.trim(), password: secret.input.value, site: site.value.trim(), about: about.value, old: older() } : null };
+    }
+  };
+  function olderPage(page) {
+    flush();        // what was just typed is kept first
+    const r = page.now(), back = () => formPage(PASSWORDS, r);
+    show("Older passwords for " + PASSWORDS.title(r), [...r.old.map((o, i) => {
+      const shown = el("input", { type: "text", readOnly: true, value: o.password });
+      return el("div", {}, field((i + 1) + ". Used until " + C.shortDate(o.until), shown), button("Copy password " + (i + 1), () => copySecret(o.password)));
+    }), button("Go back", back)]);
+    backTo = back;
+  }
   function listPage(kind) {
     if (leave) { const f = leave; leave = null; f(); }
     const all = [...diary.data[kind.key]].sort(kind.order), name = TABS[kind.tab][0];
+    const words = el("input", { type: "search", id: "words" }), list = el("ul", { className: "list" });
+    const fill = () => {
+      const want = words.value.toLowerCase().split(/\s+/).filter(Boolean), found = kind.hay ? all.filter(r => want.every(w => kind.hay(r).includes(w))) : all;
+      list.replaceChildren(...found.map(r => el("li", {}, button(kind.title(r), () => formPage(kind, r)))));
+      return found.length;
+    };
+    words.oninput = fill;
+    words.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); say(count(fill(), kind.one) + " found."); const b = list.querySelector("button"); if (b) b.focus(); } };
+    fill();
     show(name, [el("p", {}, all.length ? count(all.length, kind.one) + "." : "Nothing here yet."),
       el("div", { className: "row" }, button("New " + kind.one, () => formPage(kind, null)),
         kind === BIRTHDAYS && N.calendarChange ? button("Send all birthdays to Talking Calendar", sendAll) : null,
         kind === BIRTHDAYS && N.openCalendar ? button("Open Talking Calendar", () => { if (!N.openCalendar()) say("Talking Calendar was not found on this computer."); }) : null),
-      el("ul", { className: "list" }, ...all.map(r => el("li", {}, button(kind.title(r), () => formPage(kind, r)))))]);
+      kind === PASSWORDS && diary.short ? el("p", {}, "Your diary password is short. To keep these safe, choose Change my diary password, and use 12 or more letters and numbers.") : null,
+      kind === PASSWORDS ? el("div", { className: "row" }, button("Change my diary password", () => changePassword(8)), backupButton()) : null,
+      kind.hay && all.length ? field("Find", words) : null, list]);
     backTo = () => openTab(0);
   }
   function sendAll() {
@@ -379,7 +465,7 @@
   }
   function formPage(kind, rec) {
     let current = rec, extra = "";
-    const f = kind.form(rec || {}, !rec), records = diary.data[kind.key];
+    const f = kind.form(rec || {}, !rec, { now: () => current }), records = diary.data[kind.key];
     const same = (a, b) => Object.keys(b).every(k => a[k] === b[k]);
     // Keeps what is in the fields, also when you leave without pressing Save.
     const keep = () => {
@@ -589,14 +675,15 @@
       bind(check("Daily reminder", s.reminder), "reminder"), field("Reminder time", time),
       field("Size of the words", size), bind(check("High contrast colors", s.contrast), "contrast", look),
       field("Lock by itself when not used", auto), who ? field("Whose Talking Calendar gets the birthdays", who) : null,
-      el("div", { className: "row" }, N.remindNow ? button("Show me the reminder now", () => N.remindNow()) : null, button("Change my password", changePassword)),
+      el("div", { className: "row" }, N.remindNow ? button("Show me the reminder now", () => N.remindNow()) : null, button("Change my password", () => changePassword(4)), backupButton()),
       el("p", {}, range()),
       el("div", { className: "row" }, button("Add four more years", moreYears), button("Help", helpPage))]);
   }
-  function changePassword() {
-    const f = passwordForm("Save the new password", async password => { await diary.changePassword(password); openTab(4); say("Your new password is saved. Your recovery code stays the same."); });
-    show("Change my password", [f.form, button("Go back", () => openTab(4))]);
-    backTo = () => openTab(4);
+  function changePassword(from) {
+    const back = () => openTab(from);
+    const f = passwordForm("Save the new password", async password => { await diary.changePassword(password); back(); say("Your new password is saved. Your recovery code stays the same."); });
+    show("Change my password", [f.form, button("Go back", back)]);
+    backTo = back;
   }
   function moreYears() {
     ask("Add four more years?", range(), { text: "Add them", click: () => { diary.data.years += 4; saveDiary(); openTab(4); say(range()); } }, "Not now", () => openTab(4));
@@ -608,7 +695,7 @@
     const from = tab;
     show("Keeper Keyring help", [
       ...p("Your diary", "There is one page for every day, from January 1, 2027 to December 31, 2030. At the top of every page are the date and a famous quote of the day. Everything is saved by itself as you write."),
-      ...(phone ? [] : p("Keys", "Alt 1 to Alt 8: Diary, Notes, Contacts, Birthdays, Settings, Library, Reading Log, Shared Notes.", "Alt Page Down and Alt Page Up: next day and previous day.", "Control T: today. Control G: go to a date. Control F: find words in your pages.", "F2: hear the date and the quote. Control S: save now. Control L: lock. F1: this help. Escape: go back.")),
+      ...(phone ? [] : p("Keys", "Alt 1 to Alt 9: Diary, Notes, Contacts, Birthdays, Settings, Library, Reading Log, Shared Notes, Passwords.", "Alt Page Down and Alt Page Up: next day and previous day.", "Control T: today. Control G: go to a date. Control F: find words in your pages, or find a password in the Passwords tab.", "F2: hear the date and the quote. Control S: save now. Control L: lock. F1: this help. Escape: go back.")),
       ...p("Library", "Every page you write on goes into the Library by itself, on a shelf for its month."),
       ...p("Reading Log", "List the books you read, when you started and finished them, and what you thought."),
       ...p("Shared Notes", "Here you and another person can send notes back and forth, and add to each other's notes. They travel by email, and they are locked, so only the two of you can read them. Nothing else in your diary is ever shared.",
@@ -618,6 +705,13 @@
         "Send by email opens your email program, and you send it from there. The locked note is also copied, so you can paste it into an email yourself.",
         "You can change or take away your own words, but not the other person's. They see the change when they bring in your next email.",
         "A diary on your phone and a diary on your computer count as two people. You can connect them with each other too."),
+      ...p("Passwords", "Keep your passwords for everything here: what each one is for, your user name or email, the password, the website, and any notes. They are locked in the diary with everything else, and they are never sent anywhere.",
+        "The password is hidden. Choose Show the password to see it, or to read it letter by letter with a screen reader.",
+        "Copy password copies it, so you can paste it where you sign in. " + (phone ? "After two minutes it is taken off the clipboard, but a phone only allows that when you come back to Keeper Keyring." : "After two minutes, or when you close Keeper Keyring, it is taken off the clipboard again. If your computer remembers everything you copy, it may still keep it."),
+        "Make a strong password puts a new one in the password field. Save it here, and change it on the website too.",
+        "When you change a password, the earlier one is kept. Older passwords shows up to ten of them.",
+        "Anyone who knows your diary password or your recovery code can read all of these, so choose a long diary password. Twelve or more letters and numbers is good. If yours is short, this tab tells you.",
+        "Save a backup copy puts a locked copy of your whole diary where you choose. If the " + (phone ? "phone is lost or the app is removed" : "computer breaks") + ", your passwords are not lost. Make a new copy now and then. To use it on a new computer or phone, choose I have a backup copy on the first page, and type the password the diary had when you made the copy."),
       ...p("Birthdays", phone ? "Another app's files cannot be reached on a phone, so birthdays do not go into Talking Calendar by themselves. Use the button Add it to my phone's calendar. If Talking Calendar merges your Google Calendar, it gets them from there." : "Birthdays go into Talking Calendar, which reminds you the day before, on the day, or both. Names and dates sent there can be read without your diary password."),
       ...p("Daily reminder", phone ? "Once a day a notification comes across the top of your phone, and TalkBack can read it. Allow notifications when the phone asks." : "Once a day a message goes across the top of the screen, with a chime, and it is spoken.", "It starts on January 1, 2027, and does not come if you have already written that day."),
       ...p("Your password", "Your words are scrambled on this " + (phone ? "phone" : "computer") + ". Without the password or the recovery code, nobody can open the diary, not even the people who made it.", "This diary is separate from a diary on your other computers or phones."),
@@ -630,17 +724,21 @@
   function used() { lastUsed = Date.now(); }
   function checkLock() {
     if (N.calendarRun) N.calendarRun();
+    uncopy();
     if (diary.data && settings.lock_minutes && Date.now() - lastUsed >= settings.lock_minutes * 60000)
       lock("Your diary was not used for " + settings.lock_minutes + " minutes, so it is locked. Everything is saved.");
   }
-  document.addEventListener("pointerdown", used, true);
+  document.addEventListener("pointerdown", e => {
+    used();
+    if (e.target === $("status")) $("status").textContent = "";      // touching the message takes it away, so it covers no buttons
+  }, true);
   document.addEventListener("focusin", used, true);
   document.addEventListener("keydown", e => {
     used();
     if (!diary.data || $("tabs").hidden) return;
     const k = e.key, ctrl = e.ctrlKey && !e.altKey, alt = e.altKey && !e.ctrlKey;
     let act = null;
-    if (alt && /^[1-8]$/.test(k)) act = () => openTab(k - 1);
+    if (alt && /^[1-9]$/.test(k)) act = () => openTab(k - 1);
     else if (alt && k === "PageDown" && tab === 0) act = () => turn(1);
     else if (alt && k === "PageUp" && tab === 0) act = () => turn(-1);
     else if (ctrl) act = { t: goToday, g: datePage, f: findPage, l: () => lock(), s: () => { if (leave && backTo && saveNow && tab !== 0) saveNow(); else { flush(); say("Saved."); } } }[k.toLowerCase()];
@@ -652,7 +750,7 @@
   setInterval(checkLock, 15000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) checkLock(); });
   // Called when the window closes or the phone app goes away. The promise ends when all is saved.
-  window.appPause = async () => { flush(); try { await diary.saving; } catch (e) { /* already told */ } return true; };
+  window.appPause = async () => { flush(); if (!phone) uncopy(true); try { await diary.saving; } catch (e) { /* already told */ } return true; };
   // The phone's Back button. True when there was somewhere to go back to.
   window.appBack = () => { if (backTo) { backTo(); return true; } return false; };
 

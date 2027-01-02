@@ -23,6 +23,18 @@ const rejects = (p, name) => assert.rejects(p, e => e.name === name);
   assert.equal(d.lastDay, linux.last); assert.equal(d.lastDay, "2030-12-31");
   assert.deepEqual(C.calendarEntry({ name: "Joe  Ray", month: 2, day: 29, year: 1960, warn: "both" }, "Carol", 2027), linux.entry);
 
+  // Passwords, kept the same way as on Linux
+  for (let i = 0; i < 200; i++) assert.match(C.strongPassword(), /^(?=.*[a-z])(?=.*[A-Z])(?=.*[2-9])(?=.*[!@#*-])[^lI1O0]{16}$/);
+  const bank = { name: "Bank", user: "", password: "one", site: "", about: "", old: [] }; assert.deepEqual(C.olderPasswords(null, "x"), []); assert.equal(C.olderPasswords(bank, "one"), bank.old);
+  for (let i = 0; i < 14; i++) { bank.old = C.olderPasswords(bank, "p" + i); bank.password = "p" + i; }
+  assert.equal(bank.old.length, 10); assert.deepEqual(bank.old[0], { password: "p12", until: C.today() });
+  d.data.passwords.push(bank); await d.save(); assert.deepEqual(py("read", f, "tulip").passwords, [bank]); assert.ok(!fs.readFileSync(f, "utf8").includes("Bank"));
+
+  // A backup copy from Linux comes in here, but never over a diary
+  const copy = fs.readFileSync(f, "utf8"), h = new C.Diary(store(path.join(T, "new.json")));
+  assert.throws(() => d.restore(copy)); for (const bad of ["?", "[]", '{"app":"daily-diary"}']) assert.equal(h.restore(bad), false); assert.equal(h.exists(), false);
+  assert.ok(h.restore(copy)); await h.unlock("tulip"); assert.equal(h.data.passwords[0].name, "Bank"); assert.equal(h.short, true); await h.changePassword("a long tulip garden"); assert.equal(h.short, false);
+
   // A new one here
   const g = path.join(T, "web.json"), e = new C.Diary(store(g)), code = await e.create("rose");
   assert.match(code, /^(\d{4} ){4}\d{4}$/); await assert.rejects(e.create("again"));

@@ -3,7 +3,7 @@
 
 pkgs.python3Packages.buildPythonApplication {
   pname = "keeper-keyring";
-  version = "1.3.0";
+  version = "1.4.0";
   format = "other";
   # Only what the Linux version needs, not the Windows and Android builds.
   src = with pkgs.lib.fileset; toSource {
@@ -38,7 +38,7 @@ pkgs.python3Packages.buildPythonApplication {
   '';
   # The finished program starts and finds all its parts.
   doInstallCheck = true;
-  installCheckPhase = "$out/bin/daily-diary --version | grep -q 1.3.0";
+  installCheckPhase = "$out/bin/daily-diary --version | grep -q 1.4.0";
   meta = {
     description = "A locked daily diary for four years, for blind and sighted people";
     license = pkgs.lib.licenses.agpl3Plus;

@@ -12,6 +12,8 @@ A locked diary for four years, for blind and sighted people. For Linux and Sona,
 - A Library: every page you write on goes there by itself, on a shelf for its month, with a search.
 - A Reading Log for books: title, author, when you started and finished, and what you thought.
 - Shared Notes: send notes back and forth with another person, add to each other's notes, and share notes you already have. They travel by email, locked, so only the two of you can read them.
+- Passwords: keep your passwords for everything, with the user name, website and notes. They are hidden until you ask, can be copied for two minutes, and earlier ones are kept. It can make strong passwords too, and it tells you when your diary password is short.
+- Backup copies: save a locked copy of the whole diary where you choose, and bring it in on a new computer or phone.
 - Extra pages for notes, contacts and birthdays.
 - Birthdays show on their diary page and go into [Talking Calendar](https://github.com/sona-groop/talking-calendar), which reminds you.
 
@@ -42,7 +44,7 @@ The program itself never uses the internet. It hands the locked note to your ema
 
 ## What is private
 
-The pages, notes, contacts, birthdays and reading log are locked in `~/.local/share/DailyDiary/diary.json`. Birthdays you send to Talking Calendar can be read there without the diary password. The settings file only holds choices and the last date you wrote.
+The pages, notes, contacts, birthdays, reading log and passwords are locked in `~/.local/share/DailyDiary/diary.json`. Birthdays you send to Talking Calendar can be read there without the diary password. Anyone who knows the diary password or the recovery code can read the saved passwords, so choose a long one. Save a backup copy makes a copy that is locked in the same way. The settings file only holds choices and the last date you wrote.
 
 On Windows the diary is `diary.json` in `AppData\Roaming\DailyDiary`, and it is kept when the program is removed. On Android it is in the app's private storage, and it goes away if the app is removed.
 

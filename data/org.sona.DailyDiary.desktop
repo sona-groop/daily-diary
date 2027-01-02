@@ -2,9 +2,9 @@
 Type=Application
 Name=Keeper Keyring
 GenericName=Locked Diary
-Comment=A locked diary for four years, with notes, contacts, birthdays, a library and a reading log. For blind and sighted people.
+Comment=A locked diary for four years, with notes, contacts, birthdays, a library, a reading log and passwords. For blind and sighted people.
 Exec=daily-diary
 Icon=org.sona.DailyDiary
 Terminal=false
 Categories=Office;Utility;
-Keywords=diary;journal;notes;contacts;books;reading log;birthdays;password;accessible;screen reader;
+Keywords=diary;journal;notes;contacts;books;reading log;birthdays;password;passwords;accessible;screen reader;

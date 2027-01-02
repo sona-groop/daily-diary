@@ -4,6 +4,9 @@
 const { app, BrowserWindow, screen, shell, clipboard } = require("electron"), fs = require("fs"), path = require("path"), assert = require("assert");
 app.commandLine.appendSwitch("mute-audio");
 const remind = process.argv.includes("--remind") || process.argv.includes("--remind-now");
+// A pretend date before the diary begins, so the tests do not depend on the real one.
+const december = `(() => { const D = Date, off = new D(2026, 11, 26, 20, 30) - new D(); globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + off); } static now() { return D.now() + off; } }; })()`;
+if (process.env.DD_QUIET) (0, eval)(december);
 require(path.join(process.env.DD_APP, "main.js"));
 const data = path.join(app.getPath("appData")), pics = process.env.DD_PICS, wait = ms => new Promise(r => setTimeout(r, ms));
 const errors = [], links = [];
@@ -43,7 +46,7 @@ app.on("web-contents-created", (_e, c) => c.on("console-message", e => { if (["e
   const code = await js("document.querySelector('.code').textContent"); assert.match(code, /^(\d{4} ){4}\d{4}$/);
   // From here on it is March 10, 2027.
   const march = `(() => { const D = Date, off = new D(2027, 2, 10, 20, 30) - new D(); window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + off); } static now() { return D.now() + off; } }; })()`;
-  await press("I have kept it"); await until(async () => /^Friday, January 1, 2027/.test(await title()), "first page"); assert.match(await status(), /Your diary begins on Friday, January 1, 2027/);
+  await js(december); await press("I have kept it"); await until(async () => /^Friday, January 1, 2027/.test(await title()), "first page"); assert.match(await status(), /Your diary begins on Friday, January 1, 2027/);
   await key("PageUp", "alt"); assert.match(await status(), /first page/);
   await js(march); await key("T", "control"); assert.match(await title(), /^Wednesday, March 10, 2027/);
   assert.match(await focus(), /^TEXTAREA Diary page for Wednesday, March 10, 2027/); assert.match(await body(), /Famous quote of the day: “.+” \w/);
@@ -80,6 +83,24 @@ app.on("web-contents-created", (_e, c) => c.on("console-message", e => { if (["e
   await key("2", "alt"); await press("Shopping"); await press("Share this note"); await at("Shopping, with Carol"); await until(() => links.length, "a note from Notes"); links.pop();
   await clipboard.writeText("nothing"); await key("8", "alt"); await press("Bring in"); await at("Bring in an email"); await checkPage("paste"); await type("hello"); await press("Bring it in"); assert.match(await status(), /no whole Keeper Keyring message/);
   fs.unlinkSync(path.join(data, "friend.json"));
+  // Passwords
+  const find = label => js(`[...document.querySelectorAll('label')].find(l => l.textContent.startsWith(${JSON.stringify(label)})).querySelector('input,textarea').focus()`);
+  await key("9", "alt"); await press("New password"); assert.match(await focus(), /^INPUT What it is for/); await type("Bank"); await key("Tab"); await type("carol"); await key("Tab"); await type("first-pass"); await checkPage("password"); await pic("w10-password");
+  assert.equal(await js("document.activeElement.type"), "password"); await press("Copy password"); assert.match(await status(), /Password copied/); assert.equal(await clipboard.readText(), "first-pass");
+  await press("Save password"); assert.match(await status(), /Saved Bank, carol/);
+  await press("Bank"); await press("Older passwords"); assert.match(await status(), /no older passwords/); await press("Make a strong password"); await press("Older passwords"); await at("Older passwords for Bank, carol"); await checkPage("older");
+  assert.equal(await js("document.querySelector('main input').value"), "first-pass"); await press("Go back"); assert.match(await js("document.querySelector('input[type=password]').value"), /^.{16}$/);
+  await key("9", "alt"); await press("New password"); await type("Netflix"); await find("Password"); await type("movie-night"); await key("9", "alt"); assert.match(await body(), /2 passwords\./);
+  await key("F", "control"); assert.match(await focus(), /^INPUT Find/); await type("netf"); await key("Return"); assert.match(await status(), /1 password found/); assert.match(await focus(), /^BUTTON Netflix/); await checkPage("passwords"); await pic("w11-passwords");
+  await key("Return"); await wait(200); assert.equal(await js("document.querySelector('input[type=password]').value"), "movie-night"); await press("Copy password"); assert.equal(await clipboard.readText(), "movie-night");
+  await js("(() => { const D = Date; window.RealDate = D; window.Date = class extends D { static now() { return D.now() + 121000; } }; document.dispatchEvent(new Event('visibilitychange')); window.Date = D; })()"); assert.equal(await clipboard.readText(), "", "taken off the clipboard");
+  // A backup copy, and a file chosen by a pretend person
+  const { dialog } = require("electron"), copy = path.join(data, "copy.json"); dialog.showSaveDialogSync = () => copy; dialog.showOpenDialogSync = () => [copy];
+  await key("9", "alt"); assert.match(await body(), /Your diary password is short/); await press("Save a backup copy"); await until(async () => /Backup copy saved/.test(await status()), "backup");
+  assert.equal(fs.readFileSync(copy, "utf8"), fs.readFileSync(data + "/DailyDiary/diary.json", "utf8")); assert.equal(await js("Native.restore()"), fs.readFileSync(copy, "utf8"));
+  await js("appRestore(Native.restore())"); assert.match(await title(), /^Passwords/, "never over a diary");
+  await press("Change my diary password"); await at("Change my password"); await checkPage("change password"); await press("Go back"); await at("Passwords");
+  await press("Netflix"); await press("Copy password");
   await key("5", "alt"); await checkPage("settings"); await pic("w7-settings");
   await js("(s => { s.value = 2; s.onchange(); })([...document.querySelectorAll('select')][0])"); await checkPage("settings, very large"); await key("1", "alt"); await checkPage("day, very large"); await pic("w8-large");
   await key("F1"); assert.match(await title(), /help/); await checkPage("help"); await key("Escape"); assert.match(await title(), /March 10/);
@@ -96,7 +117,8 @@ app.on("web-contents-created", (_e, c) => c.on("console-message", e => { if (["e
   await type("tulip"); await key("Return"); await until(async () => /March 10/.test(await title()), "tulip works"); assert.match(await js("document.querySelector('textarea').value"), /Last words/);
   await key("End", "control"); await type(" Closing words"); 
   assert.deepEqual(errors, []);
-  const all = fs.readFileSync(data + "/DailyDiary/diary.json", "utf8"); assert.ok(!/cookies|Heidi|Milk|milk|carol@/.test(all));
+  const all = fs.readFileSync(data + "/DailyDiary/diary.json", "utf8"); assert.ok(!/cookies|Heidi|Milk|milk|carol@|movie-night|Netflix/.test(all));
   app.on("quit", () => console.log("WINDOW TEST PASSED"));
+  win.on("closed", async () => { if (await clipboard.readText() === "movie-night") console.log("FAILED: the password stayed on the clipboard"); });
   win.close();
 })().catch(e => { console.log("FAILED", e); app.exit(1); });

@@ -88,9 +88,25 @@ var DiaryCore = (function () {
     return digits.match(/.{4}/g).join(" ");
   }
 
+  // ---- Passwords for everything else (as in diary_core.py) ----
+  function strongPassword(length) {
+    const kinds = ["abcdefghijkmnopqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "!@#*-"], all = kinds.join("");
+    for (;;) {
+      let p = "";
+      while (p.length < (length || 16)) for (const b of random(32)) if (b < 256 - 256 % all.length && p.length < (length || 16)) p += all[b % all.length];
+      if (kinds.every(k => [...p].some(c => k.includes(c)))) return p;
+    }
+  }
+  function olderPasswords(record, password) {
+    if (!record) return [];
+    if (!record.password || record.password === password) return record.old;
+    return [{ password: record.password, until: today() }, ...record.old].slice(0, 10);
+  }
+
+  const SAFE_LENGTH = 12;       // as in diary_core.py
   class Diary {
     // store: { load() -> text or null, save(text) }
-    constructor(store) { this.store = store; this.key = null; this.locks = {}; this.data = null; this.saving = Promise.resolve(); }
+    constructor(store) { this.store = store; this.key = null; this.locks = {}; this.data = null; this.short = false; this.saving = Promise.resolve(); }
     exists() { return !!this.store.load(); }
     async lockWith(name, secret) {
       const salt = random(16);
@@ -99,10 +115,11 @@ var DiaryCore = (function () {
     async create(password) {
       if (this.exists()) throw new Error("exists");
       const code = newCode();
+      this.short = password.length < SAFE_LENGTH;
       this.key = random(32); this.locks = {};
       await this.lockWith("password", password);
       await this.lockWith("recovery", cleanCode(code));
-      this.data = { start: FIRST_DAY, years: YEARS, pages: {}, notes: [], contacts: [], birthdays: [], books: [] };
+      this.data = { start: FIRST_DAY, years: YEARS, pages: {}, notes: [], contacts: [], birthdays: [], books: [], passwords: [] };
       await this.save();
       return code;
     }
@@ -116,9 +133,18 @@ var DiaryCore = (function () {
       try { key = await open(wrapping, lock.key, name); } catch (e) { throw fail("wrong"); }
       try { data = JSON.parse(dec.decode(await open(key, box.diary, "diary"))); } catch (e) { throw fail("damaged"); }
       if (!data.books) data.books = [];
+      if (!data.passwords) data.passwords = [];      // diaries from before 1.4.0
       this.key = key; this.locks = box.locks; this.data = data;
+      this.short = name === "password" && secret.length < SAFE_LENGTH;
     }
-    async changePassword(password) { await this.lockWith("password", password); await this.save(); }
+    // Brings a backup copy in, only where there is no diary yet. False when it is something else.
+    restore(text) {
+      if (this.exists()) throw new Error("There is already a diary here.");
+      try { const b = JSON.parse(text); if (b.app !== "daily-diary" || !b.diary || !b.locks.password.key) return false; } catch (e) { return false; }
+      if (this.store.save(text) === false) throw new Error("The diary file could not be written.");
+      return true;
+    }
+    async changePassword(password) { await this.lockWith("password", password); await this.save(); this.short = password.length < SAFE_LENGTH; }
     // One save at a time, so an older one can never land on top of a newer one.
     save() {
       const key = this.key, words = enc.encode(JSON.stringify(this.data)), locks = JSON.stringify(this.locks);
@@ -161,6 +187,6 @@ var DiaryCore = (function () {
       early: { both: [1440, 0], day: [0], before: [1440] }[b.warn || "both"] };
   }
 
-  return { Diary, MONTHS, FIRST_DAY, today, addDays, daysInMonth, longDate, shortDate, quoteFor, calendarEntry, cleanCode, scrypt, locking: { seal, open, b64, unb64 } };
+  return { Diary, MONTHS, FIRST_DAY, today, addDays, daysInMonth, longDate, shortDate, quoteFor, calendarEntry, strongPassword, olderPasswords, cleanCode, scrypt, locking: { seal, open, b64, unb64 } };
 })();
 if (typeof module !== "undefined") module.exports = DiaryCore;

@@ -75,6 +75,17 @@ const answers = {
   calendarChange: pair => { try { return talking.change(...JSON.parse(pair)) ? "done" : "waiting"; } catch (e) { return "error"; } },
   copyText: async text => { try { await clipboard.writeText(String(text)); return true; } catch (e) { return false; } },
   clipboard: async () => { try { return String(await clipboard.readText() || ""); } catch (e) { return ""; } },
+  // A backup copy is the locked diary file itself. Coming back, the page checks it and only uses it when there is no diary yet.
+  backup: name => {
+    const to = dialog.showSaveDialogSync(win, { title: "Save a backup copy", defaultPath: path.join(app.getPath("documents"), path.basename(String(name))), filters: [{ name: "Keeper Keyring backup", extensions: ["json"] }] });
+    if (!to) return "";
+    if (path.resolve(to).toLowerCase() === path.resolve(files.diary).toLowerCase()) return "error";
+    try { const text = read(files.diary); writeFile(to, text); return read(to) === text ? "done" : "error"; } catch (e) { return "error"; }
+  },
+  restore: () => {
+    const from = dialog.showOpenDialogSync(win, { title: "Choose your backup copy", properties: ["openFile"], filters: [{ name: "Keeper Keyring backup", extensions: ["json"] }] });
+    try { return from ? read(from[0]) || "?" : ""; } catch (e) { return "?"; }
+  },
   openMail: link => {
     if (!/^mailto:/.test(link)) return false;
     shell.openExternal(link).catch(() => {});      // the page also says that the message is copied

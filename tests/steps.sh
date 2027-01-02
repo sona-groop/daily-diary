@@ -16,6 +16,7 @@ faketime -f "$WHEN" "$APP" 2>"$T/err" & A=$!
 focus "Keeper Keyring"; sleep 0.5
 [ $fail = 0 ] || { cat "$T/err"; kill $L $A 2>/dev/null; exit 1; }
 make() { t "rose"; k Return; t "rose"; k Return; focus "Your recovery code"; k alt+k; focus "Keeper Keyring"; sleep 2; }
+clip() { xclip -o -selection clipboard 2>/dev/null; }
 case $PART in
 diary)
 pic 1-create
@@ -122,6 +123,61 @@ k ctrl+l; python3 "$HERE/tree.py" > "$T/tree5"; ok "nothing readable when locked
 t "rose"; k Return; sleep 2.5; k alt+8; ok "notes are kept" 'said "Shared Notes. 2 notes, 0 new"'; k Down; python3 "$HERE/tree.py" > "$T/tree6"; pic 22-kept
 k ctrl+q; sleep 1; ok "closed" '! kill -0 $A 2>/dev/null'
 ok "shared notes are not readable in the files" '! grep -rqi "milk\|eggs\|carol@" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"'
+;;
+passwords)
+make
+k alt+9; ok "empty tab says so" 'said "Passwords. No passwords yet"'
+t "Bank"; k Tab; t "carol"; k Tab; t "first-pass"; python3 "$HERE/tree.py" > "$T/tree2"; pic 23-password
+ok "the password is hidden and has a name" 'grep -q "password text |.*| Password | FOCUSED" "$T/tree2" || grep -q "password text | Password.*FOCUSED" "$T/tree2"'
+ok "all fields have names" '[ $(grep -c "| What it is for\|| User name or email\|| Website\|| Find" "$T/tree2") -ge 4 ] && grep -q "text | Notes about this password" "$T/tree2"'
+k alt+s; ok "saved" 'said "Saved Bank, carol"'
+k alt+h; python3 "$HERE/tree.py" > "$T/tree3"; ok "shown when asked" '! grep -q "password text" "$T/tree3"'; k alt+h
+k alt+m; k alt+s; k alt+o; focus "Older passwords"; pic 24-older; python3 "$HERE/tree.py" > "$T/tree4"
+ok "the earlier password is kept" 'grep -q "combo box | Used until March 10, 2027" "$T/tree4"'; k Escape; focus "Keeper Keyring"
+k alt+w; t "Netflix"; k Tab; t "josh"; k Tab; t "movie-night"; k alt+s
+k alt+w; t "Left without saving"; k alt+1; k alt+9; ok "counts them" 'said "Passwords. 3 passwords"'
+t "netf"; k Return; ok "find" 'said "1 password found"'; python3 "$HERE/tree.py" > "$T/tree5"; pic 25-find
+ok "only that one is in the list, with the keyboard on it" '[ $(grep -c "list item" "$T/tree5") = 1 ] && grep -q "list item | Netflix, josh.*FOCUSED" "$T/tree5"'
+k alt+5; k alt+z; k Down; k Down; sleep 0.5; k alt+9; sleep 0.5; pic 26-large; k alt+5; k alt+z; k Up; k Up
+k ctrl+l; python3 "$HERE/tree.py" > "$T/tree6"; ok "nothing readable when locked" '! grep -qi "Netflix\|Bank\|movie" "$T/tree6"'
+t "rose"; k Return; sleep 2.5; k alt+9; t "bank"; k Return; python3 "$HERE/tree.py" > "$T/tree7"
+ok "kept, and hidden again" 'grep -q "list item | Bank, carol" "$T/tree7" && grep -q "password text" "$T/tree7"'
+k ctrl+f; ok "Control F finds passwords here" 'said "Type to find a password"'
+k ctrl+q; sleep 1; ok "closed" '! kill -0 $A 2>/dev/null'
+ok "no password was ever spoken" '! grep -q "first-pass\|movie-night" "$DD_LOG"'
+ok "passwords are not readable in the files" '! grep -rqi "first-pass\|movie-night\|netflix" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"'
+;;
+backup)
+make
+k alt+9; ok "a short diary password is mentioned" 'said "Your diary password is short"'
+t "Bank"; k Tab; k Tab; t "hush-hush"; k alt+s
+k alt+g; focus "Change my password"; t "a long rose garden"; k Return; t "a long rose garden"; k Return; focus "Keeper Keyring"
+ok "changed from the Passwords tab" 'said "Your new password is saved"'
+n=$(grep -c "password is short" "$DD_LOG"); k alt+1; k alt+9; ok "a long one is not mentioned" '[ $(grep -c "password is short" "$DD_LOG") = $n ]'
+k alt+v; focus "Save a backup copy"; python3 "$HERE/tree.py" > "$T/tree2"; pic 27-backup; k ctrl+a; t "$T/copy.json"; k Return; sleep 1; focus "Keeper Keyring"
+ok "backup copy saved and locked" 'said "Backup copy saved" && [ -s "$T/copy.json" ] && ! grep -q "hush\|Bank" "$T/copy.json"'
+k ctrl+q; sleep 1; rm -r "$XDG_DATA_HOME/DailyDiary"      # a new computer
+faketime -f "$MARCH" "$APP" 2>>"$T/err" & A=$!
+focus "Keeper Keyring"; pic 28-new; echo nonsense > "$T/bad.json"
+k alt+b; focus "Choose your backup copy"; t "$T/bad.json"; k Return; sleep 1; python3 "$HERE/tree.py" > "$T/tree3"; pic 29-bad; k Return; sleep 0.5
+ok "another file is refused" '[ ! -e "$XDG_DATA_HOME/DailyDiary/diary.json" ]'
+focus "Keeper Keyring"; k alt+b; focus "Choose your backup copy"; t "$T/copy.json"; k Return; sleep 1; focus "Keeper Keyring"
+ok "backup copy comes in" 'said "Your backup copy is here"'
+t "a long rose garden"; k Return; sleep 2.5; k alt+9; t "bank"; k Return; k alt+c; ok "the password is back" '[ "$(clip)" = hush-hush ]'
+k ctrl+q; sleep 1; ok "closed" '! kill -0 $A 2>/dev/null'; ok "no password was ever spoken" '! grep -q "hush-hush" "$DD_LOG"'
+;;
+clipboard)
+make
+k alt+9; t "Bank"; k Tab; k Tab; t "first-pass"; k alt+c
+ok "copied" '[ "$(clip)" = first-pass ] && said "Password copied"'
+for i in $(seq 40); do [ "$(clip)" = first-pass ] || break; sleep 1; done
+ok "off the clipboard when the time is up" '[ "$(clip)" != first-pass ]'; ok "not before" '[ $i -ge 20 ]'
+k alt+c; printf mine | xclip -i -selection clipboard >/dev/null 2>&1; k ctrl+q; sleep 1
+ok "something else that was copied is left alone" '[ "$(clip)" = mine ]'
+faketime -f "$MARCH" "$APP" 2>>"$T/err" & A=$!
+focus "Keeper Keyring"; t "rose"; k Return; sleep 2.5; k alt+9; t "bank"; k Return; k alt+c; ok "copies the chosen one" '[ "$(clip)" = first-pass ]'
+k ctrl+q; sleep 1; ok "closing takes it off the clipboard" '! kill -0 $A 2>/dev/null && [ "$(clip)" != first-pass ]'
+ok "no password was ever spoken" '! grep -q "first-pass" "$DD_LOG"'
 ;;
 reminder)
 make
